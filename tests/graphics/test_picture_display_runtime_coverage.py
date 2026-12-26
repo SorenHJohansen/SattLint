@@ -8,6 +8,7 @@ cannot be resolved is kept out of the runtime tree.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -36,8 +37,8 @@ from sattlint.graphics.picture_display_runtime_helpers import (
     _is_local_moduletype_def,
 )
 from sattlint.graphics.validation import GraphicsCompositeRecord, PictureDisplayRecord
-from sattlint.models.project_graph import ProjectGraph
 from sattlint.utils.casefolding import unit_key
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 class _ObjectWithType:
@@ -213,11 +214,21 @@ def test_candidate_moduletype_defs_deduplicate_base_and_graph_entries() -> None:
             _moduletype("Dep", library="Lib", file="A.s"),
         ],
     )
-    graph = ProjectGraph(
-        moduletype_defs={
-            ("lib", "dep", "a.s"): _moduletype("Dep", library="Lib", file="A.s"),
-            ("lib", "dep", "b.s"): _moduletype("Dep", library="Lib", file="B.s"),
-        }
+    graph = project_graph_from_pictures(
+        {
+            "DepA": BasePicture(
+                header=_header("DepA"),
+                name="DepA",
+                moduletype_defs=[_moduletype("Dep", library="Lib", file="A.s")],
+            ),
+            "DepB": BasePicture(
+                header=_header("DepB"),
+                name="DepB",
+                moduletype_defs=[_moduletype("Dep", library="Lib", file="B.s")],
+            ),
+        },
+        source_paths={"DepA": Path("A.s"), "DepB": Path("B.s")},
+        libraries={"DepA": "Lib", "DepB": "Lib"},
     )
 
     candidates = _candidate_moduletype_defs(base_picture, graph)

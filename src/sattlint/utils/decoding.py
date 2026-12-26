@@ -32,11 +32,6 @@ def as_json_array(value: JsonValue) -> TypeIs[list[JsonValue]]:
     return isinstance(value, list)
 
 
-def as_object_set(value: object) -> TypeIs[set[object] | frozenset[object]]:
-    """Whether *value* is a set, with ``object`` elements."""
-    return isinstance(value, set | frozenset)
-
-
 def as_object_dict(value: object) -> TypeIs[dict[object, object]]:
     """Whether *value* is a dict, with ``object`` keys and values."""
     return isinstance(value, dict)
@@ -133,7 +128,6 @@ __all__ = [
     "as_object_dict",
     "as_object_list",
     "as_object_mapping",
-    "as_object_set",
     "as_sequence",
     "as_str",
     "known_value",

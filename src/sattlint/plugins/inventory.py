@@ -112,6 +112,7 @@ def _analyzer_from_spec(spec: AnalyzerSpec) -> PluginAnalyzerInfo:
         scope=spec.scope,
         version=spec.version,
         settings_namespaces=spec.settings_namespaces,
+        slow=spec.slow,
     )
 
 

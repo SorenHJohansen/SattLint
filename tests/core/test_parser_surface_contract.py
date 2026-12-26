@@ -260,6 +260,8 @@ def test_semantic_and_graphics_surface_reexports_parser_objects() -> None:
 def test_project_and_source_surface_reexports_parser_objects() -> None:
     assert parser_api.ProjectIndex is parser_project.ProjectIndex
     assert parser_api.ProjectSession is parser_project.ProjectSession
+    assert parser_api.ParserCacheStatus is parser_project.ParserCacheStatus
+    assert parser_api.parser_cache_status is parser_project.parser_cache_status
     assert parser_api.ResolvedDefinition is parser_project.ResolvedDefinition
     assert parser_api.ResolvedReference is parser_project.ResolvedReference
     assert parser_api.ResolvedCall is parser_project.ResolvedCall

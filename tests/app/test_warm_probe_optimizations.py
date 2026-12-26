@@ -12,6 +12,7 @@ from typing import cast
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
+from sattlint import cache as cache_module
 from sattlint.analyzers.framework import AnalysisContext, AnalyzerSpec
 from sattlint.application import analyzer_workers, checks_execution
 from sattlint.application import checks as checks_application
@@ -438,3 +439,63 @@ def test_the_cli_reuses_the_record_the_persisted_run_already_built(
     monkeypatch.setattr(commands_module, "build_run_record", fail_build)
 
     assert commands_module._result_record(result, _cfg(), project_path="/work/demo.slproj") is record
+
+
+def test_legacy_metadata_caches_receive_a_supplied_snapshot(tmp_path: Path) -> None:
+    source = tmp_path / "TargetA.s"
+    source.write_text("x := 1;", encoding="utf-8")
+    snapshot = cache_module.capture_manifest_snapshot([source])
+    assert snapshot is not None
+    graph = ProjectGraph(
+        cache_provenance=CacheProvenance(
+            analysis_cache_key="project-key",
+            analysis_manifest_files=frozenset({source}),
+            analysis_manifest_snapshot=snapshot,
+        )
+    )
+    saved: list[tuple[str, object, bool, object]] = []
+
+    class LegacyCache:
+        def save(
+            self,
+            key: str,
+            *,
+            report: object,
+            files: object,
+            presented: bool,
+            snapshot: object = None,
+        ) -> bool:
+            del files
+            saved.append((key, report, presented, snapshot))
+            return True
+
+    record = checks_application._TargetCompletenessRecord(
+        suppressed_diagnostics={"UNDEFINED_VARIABLE": 1},
+        unavailable_libraries=(),
+    )
+    checks_application._save_completeness_record(
+        cast(AnalysisReportCache, LegacyCache()),
+        report_cache_key=_cache_key,
+        graph=graph,
+        record=record,
+    )
+    assert saved[-1][0] == "project-key.@target-completeness"
+    assert saved[-1][3] is snapshot
+
+    execution = TargetExecution(
+        cfg=_cfg(),
+        analyzers=(),
+        per_target_analyzers=(),
+        report_cache=cast(AnalysisReportCache, LegacyCache()),
+        report_cache_key=_cache_key,
+        profiler=profiling_module.create_profiler(),
+        target_is_library_fn=lambda _cfg, _bp, _graph: False,
+        emit_line=lambda _line: None,
+    )
+    checks_execution._save_target_presentation(
+        graph,
+        execution=execution,
+        module_tree=RunModuleRecord(name="TargetA"),
+    )
+    assert saved[-1][0] == "project-key.@target-presentation"
+    assert saved[-1][3] is snapshot

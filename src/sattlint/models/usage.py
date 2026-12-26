@@ -42,6 +42,21 @@ class VariableUsage:
     field_reads: dict[str, list[list[str]]] = field(default_factory=_empty_field_locations)
     field_writes: dict[str, list[list[str]]] = field(default_factory=_empty_field_locations)
     ui_usage_locations: list[list[str]] = field(default_factory=_empty_module_paths)
+    _ui_read_location_keys: set[tuple[str, ...]] | None = field(default=None, init=False, repr=False, compare=False)
+    _ui_read_location_count: int = field(default=0, init=False, repr=False, compare=False)
+
+    def ui_read_location_keys(self) -> set[tuple[str, ...]]:
+        """Membership set of recorded UI-read locations, rebuilt after mutation."""
+        if self._ui_read_location_keys is None or self._ui_read_location_count != len(self.ui_usage_locations):
+            self._ui_read_location_keys = {tuple(location) for location in self.ui_usage_locations}
+            self._ui_read_location_count = len(self.ui_usage_locations)
+        return self._ui_read_location_keys
+
+    def _append_ui_locations(self, locations: list[list[str]]) -> None:
+        if not locations:
+            return
+        self.ui_usage_locations.extend(locations)
+        self._ui_read_location_keys = None
 
     @property
     def is_unused(self) -> bool:
@@ -62,6 +77,7 @@ class VariableUsage:
             self.ui_read = True
             if self.record_locations:
                 self.ui_usage_locations.append(list(module_path))
+                self._ui_read_location_keys = None
         else:
             self.non_ui_read = True
         if self.record_locations:
@@ -86,6 +102,7 @@ class VariableUsage:
             self.ui_read = True
             if self.record_locations:
                 self.ui_usage_locations.append(list(location))
+                self._ui_read_location_keys = None
         else:
             self.non_ui_read = True
 
@@ -111,7 +128,13 @@ class VariableUsage:
         path copy for every entry. The caller's fallback keeps working with
         lightweight usage doubles that only implement the mark methods.
         """
-        ui_read_locations = {tuple(location) for location in child_usage.ui_usage_locations}
+        ui_locations = child_usage.ui_usage_locations
+        all_non_ui = not ui_locations
+        all_ui = not all_non_ui and child_usage.ui_read and not child_usage.non_ui_read
+        ui_read_locations: set[tuple[str, ...]] = (
+            child_usage.ui_read_location_keys() if not all_non_ui and not all_ui else set()
+        )
+        pending_ui_locations: list[list[str]] = []
 
         for field_path, locations in (child_usage.field_reads or {}).items():
             if not locations:
@@ -128,14 +151,19 @@ class VariableUsage:
                 self.field_reads[full_field_path] = target
             target.extend(locations)
             self.read = True
-            if not ui_read_locations:
+            if all_non_ui:
                 self.non_ui_read = True
+                continue
+            if all_ui:
+                self.ui_read = True
+                if self.record_locations:
+                    pending_ui_locations.extend(locations)
                 continue
             for location in locations:
                 if tuple(location) in ui_read_locations:
                     self.ui_read = True
                     if self.record_locations:
-                        self.ui_usage_locations.append(location)
+                        pending_ui_locations.append(location)
                 else:
                     self.non_ui_read = True
 
@@ -156,6 +184,7 @@ class VariableUsage:
             self.written = True
 
         if not child_usage.usage_locations:
+            self._append_ui_locations(pending_ui_locations)
             return
         if field_prefix:
             field_reads = [location for location, kind in child_usage.usage_locations if kind == AccessKind.READ]
@@ -167,14 +196,18 @@ class VariableUsage:
                     self.field_reads[field_prefix] = target_reads
                 target_reads.extend(field_reads)
                 self.read = True
-                if not ui_read_locations:
+                if all_non_ui:
                     self.non_ui_read = True
+                elif all_ui:
+                    self.ui_read = True
+                    if self.record_locations:
+                        pending_ui_locations.extend(field_reads)
                 else:
                     for location in field_reads:
                         if tuple(location) in ui_read_locations:
                             self.ui_read = True
                             if self.record_locations:
-                                self.ui_usage_locations.append(location)
+                                pending_ui_locations.append(location)
                         else:
                             self.non_ui_read = True
             if field_writes:
@@ -184,16 +217,22 @@ class VariableUsage:
                     self.field_writes[field_prefix] = target_writes
                 target_writes.extend(field_writes)
                 self.written = True
+            self._append_ui_locations(pending_ui_locations)
             return
 
         for location, kind in child_usage.usage_locations:
             if kind == AccessKind.READ:
                 self.read = True
                 self.whole_read = True
-                if tuple(location) in ui_read_locations:
+                if all_non_ui:
+                    self.non_ui_read = True
+                    if self.record_locations:
+                        self.usage_locations.append((location, AccessKind.READ))
+                    continue
+                if all_ui or tuple(location) in ui_read_locations:
                     self.ui_read = True
                     if self.record_locations:
-                        self.ui_usage_locations.append(location)
+                        pending_ui_locations.append(location)
                 else:
                     self.non_ui_read = True
                 if self.record_locations:
@@ -203,6 +242,7 @@ class VariableUsage:
                 self.whole_write = True
                 if self.record_locations:
                     self.usage_locations.append((location, AccessKind.WRITE))
+        self._append_ui_locations(pending_ui_locations)
 
     @property
     def distinct_reader_count(self) -> int:

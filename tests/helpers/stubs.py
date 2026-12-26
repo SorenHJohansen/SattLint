@@ -15,7 +15,9 @@ from pathlib import Path
 from sattlint.models.cache_provenance import CacheProvenance
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.load_timings import LoadTimings
+from sattlint.models.measurements import CounterSnapshot, StageTimings
 from sattlint.models.project_graph import GraphicsAttachments, ProjectFailure
+from sattlint.parser_api import DataType, ModuleTypeDef, SattLineProject
 from sattlint.utils.casefolding import unit_key
 
 
@@ -61,15 +63,39 @@ def _graphics_attachments_dict() -> dict[str, GraphicsAttachments]:
     return {}
 
 
+def _path_string_dict() -> dict[Path, str]:
+    return {}
+
+
+def _dependency_map() -> dict[str, set[str]]:
+    return {}
+
+
+def _moduletype_defs() -> tuple[ModuleTypeDef, ...]:
+    return ()
+
+
+def _datatype_defs() -> tuple[DataType, ...]:
+    return ()
+
+
 @dataclass(slots=True)
 class AnalysisGraphStub:
+    project: SattLineProject = field(default_factory=SattLineProject)
     ast_by_name: dict[str, object] = field(default_factory=_object_dict)
     root_origins: dict[str, RootOriginStub] = field(default_factory=_root_origin_dict)
     source_files: set[Path] = field(default_factory=_path_set)
     graphics_attachments: dict[str, GraphicsAttachments] = field(default_factory=_graphics_attachments_dict)
+    source_file_libraries: dict[Path, str] = field(default_factory=_path_string_dict)
+    source_dependencies: dict[str, set[str]] = field(default_factory=_dependency_map)
+    library_dependencies: dict[str, set[str]] = field(default_factory=_dependency_map)
+    moduletype_defs: tuple[ModuleTypeDef, ...] = field(default_factory=_moduletype_defs)
+    datatype_defs: tuple[DataType, ...] = field(default_factory=_datatype_defs)
     timings: LoadTimings = field(default_factory=LoadTimings)
     diagnostics: LoadDiagnostics = field(default_factory=LoadDiagnostics)
     cache_provenance: CacheProvenance = field(default_factory=CacheProvenance)
+    counters: CounterSnapshot = field(default_factory=CounterSnapshot)
+    stage_timings: StageTimings = field(default_factory=StageTimings)
 
     #: Flat keyword arguments the stub accepted before it carried the grouped
     #: values. They are folded into ``timings``, ``diagnostics``, and
@@ -118,6 +144,10 @@ class AnalysisGraphStub:
             self.timings.graphics_load_timings = graphics_load_timings
         if graphics_load_timings_by_program is not None:
             self.timings.graphics_load_timings_by_program = graphics_load_timings_by_program
+
+    @property
+    def view(self) -> _StubView:
+        return _StubView(self)
 
     def program_for(self, name: str) -> object | None:
         """The indexed program, matched the way the real graph matches it."""
@@ -186,6 +216,73 @@ class AnalysisGraphStub:
     def root_origin_file_for_basepicture(self, bp: object) -> str | None:
         root_origin = self.root_origin_for_basepicture(bp)
         return None if root_origin is None else root_origin.origin_file
+
+
+class _StubView:
+    """Project-view facade backed by the analysis stub's test fields."""
+
+    def __init__(self, graph: AnalysisGraphStub) -> None:
+        self._graph = graph
+
+    def source_files(self) -> set[Path]:
+        return set(self._graph.source_files)
+
+    def source_file_libraries(self) -> dict[Path, str]:
+        return dict(self._graph.source_file_libraries)
+
+    def program_names(self) -> tuple[str, ...]:
+        return tuple(self._graph.ast_by_name)
+
+    def program_pictures(self) -> dict[str, object]:
+        return dict(self._graph.ast_by_name)
+
+    def program_for(self, name: str) -> object | None:
+        return self._graph.program_for(name)
+
+    def program_name_for(self, bp: object) -> str:
+        return self._graph.program_name_for(bp)
+
+    def root_origins(self) -> dict[str, RootOriginStub]:
+        return dict(self._graph.root_origins)
+
+    def origin_for_name(self, name: str) -> RootOriginStub | None:
+        return self._graph.root_origin_for_name(name)
+
+    def origin_for_basepicture(self, bp: object) -> RootOriginStub | None:
+        return self._graph.root_origin_for_basepicture(bp)
+
+    def source_path_for_name(self, name: str) -> Path | None:
+        return self._graph.root_source_path_for_name(name)
+
+    def source_path_for_basepicture(self, bp: object) -> Path | None:
+        return self._graph.root_source_path_for_basepicture(bp)
+
+    def library_name_for_name(self, name: str) -> str | None:
+        return self._graph.root_library_name_for_name(name)
+
+    def library_name_for_basepicture(self, bp: object) -> str | None:
+        return self._graph.root_library_name_for_basepicture(bp)
+
+    def origin_file_for_name(self, name: str) -> str | None:
+        return self._graph.root_origin_file_for_name(name)
+
+    def origin_file_for_basepicture(self, bp: object) -> str | None:
+        return self._graph.root_origin_file_for_basepicture(bp)
+
+    def source_dependencies(self) -> dict[str, set[str]]:
+        return {name: set(dependencies) for name, dependencies in self._graph.source_dependencies.items()}
+
+    def library_dependencies(self) -> dict[str, set[str]]:
+        return {name: set(dependencies) for name, dependencies in self._graph.library_dependencies.items()}
+
+    def loaded_moduletype_defs(self) -> tuple[ModuleTypeDef, ...]:
+        return tuple(self._graph.moduletype_defs)
+
+    def loaded_datatype_defs(self) -> tuple[DataType, ...]:
+        return tuple(self._graph.datatype_defs)
+
+    def analysis_basepicture[T](self, base_picture: T) -> T:
+        return base_picture
 
 
 class InputFeeder:

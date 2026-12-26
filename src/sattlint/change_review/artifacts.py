@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from ..core.instrumentation import track_stage
+from ..models.measurements import PipelineStage
 from .review import ChangeReview
 from .serialization.html_serializer import render_review
 from .settings import is_default_review_output_dir
@@ -91,6 +93,8 @@ def write_review_artifact(review: ChangeReview, output_dir: Path) -> tuple[Path,
         # Two reviews can share a target name and a frozen clock. Never
         # overwrite a report that another run already wrote.
         html_path = output_dir / f"{base} - {uuid4().hex[:8]}.html"
-    rendered = render_review(review)
-    _atomic_write_text(html_path, rendered.html)
+    with track_stage(PipelineStage.SERIALIZATION):
+        rendered = render_review(review)
+    with track_stage(PipelineStage.ARTIFACT_WRITE):
+        _atomic_write_text(html_path, rendered.html)
     return html_path, rendered.metadata_size

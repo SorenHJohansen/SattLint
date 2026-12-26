@@ -139,11 +139,11 @@ def test_build_typedef_root_context_indexes_parameters_and_locals() -> None:
 
 
 def test_build_child_context_for_single_module_restores_builder_issues() -> None:
-    analyzer = VariablesAnalyzer(_base_picture())
+    child = _single_module("Child")
+    analyzer = VariablesAnalyzer(_base_picture(submodules=[child]))
     parent_context = analyzer.context_builder.build_for_basepicture()
     issues_before = analyzer.context_builder.issues
 
-    child = _single_module("Child")
     child_context, returned = picture_module._build_child_picture_display_context(
         analyzer,
         parent_context,
@@ -176,14 +176,15 @@ def test_build_child_context_for_frame_module_repaths_the_parent_context() -> No
 
 def test_build_child_context_for_module_instance_resolves_the_definition() -> None:
     moduletype = _moduletype("ChildType")
-    analyzer = VariablesAnalyzer(_base_picture(moduletype_defs=[moduletype]))
+    instance = _instance("Inst", "ChildType")
+    analyzer = VariablesAnalyzer(_base_picture(moduletype_defs=[moduletype], submodules=[instance]))
     parent_context = analyzer.context_builder.build_for_basepicture()
     issues_before = analyzer.context_builder.issues
 
     child_context, returned = picture_module._build_child_picture_display_context(
         analyzer,
         parent_context,
-        _instance("Inst", "ChildType"),
+        instance,
         ["Root", "Inst"],
     )
 
@@ -318,10 +319,11 @@ def test_seed_picture_display_context_resolves_an_existing_instance_child_contex
     )
     root_path = ("BasePicture", "TypeDef:Column")
     root_context = picture_module.build_typedef_root_context(analyzer, moduletype, list(root_path))
-    existing_instance_context = analyzer.repath_context(
+    existing_instance_context, _resolved = picture_module._build_child_picture_display_context(
+        analyzer,
         root_context,
-        module_path=[*root_path, "Inst"],
-        display_module_path=["BasePicture<BP>", "TypeDef:Column<TD>", "Inst<MT:ChildType>"],
+        instance,
+        [*root_path, "Inst"],
     )
     analyzer._contexts_by_module_path[(*root_path, "Inst")] = existing_instance_context
 

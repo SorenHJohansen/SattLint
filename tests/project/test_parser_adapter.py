@@ -11,9 +11,10 @@ round-trip test, which writes real ``.s`` / ``.l`` fixtures into ``tmp_path``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -22,20 +23,23 @@ from sattline_parser.models.ast_model import BasePicture, DataType, ModuleTypeDe
 from sattline_parser.project import (
     CacheDisabledReason,
     DependencyCycleError,
+    LoadStats,
     ProjectLoadError,
     SattLineProgram,
     SattLineProject,
     TargetLoadResult,
 )
 
+from sattlint.config.string_capacities import StringCapacities
 from sattlint.core.syntax import CodeMode
-from sattlint.models.project_graph import ProjectGraph, RootOrigin
-from sattlint.parser_api import LoadValidation
+from sattlint.models.project_graph import GraphicsAttachments, ProjectGraph
+from sattlint.parser_api import GraphicsModel, LoadValidation
 from sattlint.project import parser_adapter as parser_adapter_module
 from sattlint.project.parser_adapter import (
     CircularDependencyError,
     ParserProjectBinding,
-    convert_project_into_graph,
+    attach_parser_project,
+    build_project_analysis,
     find_code_path,
     find_dependency_path,
     load_parser_project,
@@ -44,6 +48,7 @@ from sattlint.project.parser_adapter import (
     read_dependency_names,
     with_load_options,
 )
+from sattlint.utils.casefolding import unit_key
 
 _SMALL_PROGRAM = (
     '"SyntaxVersion"\n'
@@ -75,6 +80,18 @@ def _binding(
     )
 
 
+def _analyze(
+    project: SattLineProject,
+    graph: ProjectGraph,
+    *,
+    binding: ParserProjectBinding,
+    root_name: str,
+    extra_roots: Sequence[str] = (),
+) -> None:
+    build_project_analysis(project, graph, binding=binding, root_names=[root_name, *extra_roots])
+    attach_parser_project(graph, project)
+
+
 def test_binding_roots_orders_dirs_without_none() -> None:
     program_dir = Path("/p")
     lib = Path("/lib")
@@ -91,14 +108,14 @@ def test_convert_populates_graph_from_registry() -> None:
     b = _program("B", dependencies=("A",), source_path=prg / "B.s")
     project = SattLineProject.from_programs({"A": a, "B": b})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(prg, other_lib_dirs=(lib,)), root_name="B")
+    _analyze(project, graph, binding=_binding(prg, other_lib_dirs=(lib,)), root_name="B")
 
-    assert set(graph.ast_by_name) == {"A", "B"}
-    assert graph.ast_by_name["A"] is project.programs()["a"].code
-    assert graph.ast_by_name["B"] is project.programs()["b"].code
-    assert graph.source_files == {lib / "A.s", prg / "B.s"}
-    assert graph.library_dependencies["PRG"] == {"LIB"}
-    assert graph.source_dependencies == {"A": set(), "B": {"A"}}
+    assert set(graph.view.program_names()) == {"A", "B"}
+    assert graph.view.program_for("A") is project.programs()["a"].code
+    assert graph.view.program_for("B") is project.programs()["b"].code
+    assert graph.view.source_files() == {lib / "A.s", prg / "B.s"}
+    assert graph.view.library_dependencies()["PRG"] == {"LIB"}
+    assert graph.view.source_dependencies() == {"A": set(), "B": {"A"}}
     assert graph.diagnostics.missing == []
 
 
@@ -107,9 +124,9 @@ def test_convert_flags_root_not_loaded_as_missing() -> None:
     a = _program("A", source_path=prg / "A.s")
     project = SattLineProject.from_programs({"A": a})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="R")
+    _analyze(project, graph, binding=_binding(prg), root_name="R")
 
-    assert set(graph.ast_by_name) == {"A"}
+    assert set(graph.view.program_names()) == {"A"}
     assert "R" in graph.diagnostics.unavailable_libraries
     assert any("'R'" in entry and "B" not in entry for entry in graph.diagnostics.missing)
     assert len(graph.diagnostics.missing) == 1
@@ -125,9 +142,9 @@ def test_convert_failed_root_is_not_also_reported_as_missing() -> None:
     )
     project = SattLineProject.from_programs({"A": a})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="A")
+    _analyze(project, graph, binding=_binding(prg), root_name="A")
 
-    assert graph.ast_by_name == {}
+    assert graph.view.program_names() == ()
     assert set(graph.diagnostics.failures) == {"A"}
     assert "A" not in graph.diagnostics.unavailable_libraries
     assert not any("Missing code file" in entry for entry in graph.diagnostics.missing)
@@ -144,46 +161,13 @@ def test_index_failure_retracts_a_partially_committed_program(monkeypatch: pytes
 
     monkeypatch.setattr(parser_adapter_module, "attach_graphics_companion", fail_attach)
     graph = ProjectGraph()
-    convert_project_into_graph(SattLineProject.from_programs({"A": a}), graph, binding=binding, root_name="A")
+    _analyze(SattLineProject.from_programs({"A": a}), graph, binding=binding, root_name="A")
 
-    assert graph.ast_by_name == {}
+    assert graph.view.program_names() == ()
     assert "A" not in binding._indexed_names
     assert graph.graphics_attachments == {}
     assert set(graph.diagnostics.failures) == {"A"}
     assert graph.diagnostics.missing == [graph.diagnostics.failures["A"].message]
-
-
-def test_index_failure_retracts_every_committed_definition(monkeypatch: pytest.MonkeyPatch) -> None:
-    prg = Path("/tmp/base/prg")
-    binding = _binding(prg)
-    a = _program("A", source_path=prg / "A.s")
-
-    def partial_index(
-        self: ProjectGraph,
-        _bp: BasePicture,
-        source_path: Path | None = None,
-        library_name: str | None = None,
-        *,
-        program_name: str | None = None,
-    ) -> None:
-        del library_name, program_name
-        self.source_files.add(source_path if source_path is not None else Path("/tmp/leak.s"))
-        self.root_origins["a"] = RootOrigin(source_path=source_path, library_name="prg")
-        self.datatype_defs[("", "leak", "")] = DataType(name="Leak", description=None, datecode=None)
-        raise RuntimeError("index exploded")
-
-    monkeypatch.setattr(ProjectGraph, "index_from_basepic", partial_index)
-    graph = ProjectGraph()
-    convert_project_into_graph(SattLineProject.from_programs({"A": a}), graph, binding=binding, root_name="A")
-
-    assert graph.ast_by_name == {}
-    assert graph.root_origins == {}
-    assert graph.datatype_defs == {}
-    assert graph.moduletype_defs == {}
-    assert graph.source_files == set()
-    assert graph.source_dependencies == {}
-    assert graph.library_dependencies == {}
-    assert set(graph.diagnostics.failures) == {"A"}
 
 
 def test_convert_raises_on_cycle_always() -> None:
@@ -193,7 +177,7 @@ def test_convert_raises_on_cycle_always() -> None:
     project = SattLineProject.from_programs({"A": a, "B": b})
     graph = ProjectGraph()
     with pytest.raises(CircularDependencyError) as excinfo:
-        convert_project_into_graph(project, graph, binding=_binding(prg), root_name="A")
+        _analyze(project, graph, binding=_binding(prg), root_name="A")
     assert excinfo.value.library == "A"
 
 
@@ -203,15 +187,95 @@ def test_convert_skips_already_present_programs() -> None:
     owner = _program("B", dependencies=("A",), source_path=prg / "B.s")
     project = SattLineProject.from_programs({"A": lib, "B": owner})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_binding(prg), root_name="B")
-    indexed_before = len(graph.moduletype_defs)
+    _analyze(project, graph, binding=_binding(prg), root_name="B")
+    indexed_before = len(graph.view.loaded_moduletype_defs())
 
     other = SattLineProject.from_programs({"A": lib, "C": _program("C", dependencies=("A",), source_path=prg / "C.s")})
-    convert_project_into_graph(other, graph, binding=_binding(prg), root_name="C")
+    _analyze(other, graph, binding=_binding(prg), root_name="C")
 
-    assert graph.ast_by_name["A"] is project.programs()["a"].code
-    assert len(graph.moduletype_defs) == indexed_before
-    assert set(graph.ast_by_name) == {"A", "B", "C"}
+    assert graph.view.program_for("A") is project.programs()["a"].code
+    assert len(graph.view.loaded_moduletype_defs()) == indexed_before
+    assert set(graph.view.program_names()) == {"A", "B", "C"}
+
+
+def test_source_path_less_program_is_recorded_and_hidden_from_every_surface() -> None:
+    prg = Path("/tmp/base/prg")
+    no_path_code = replace(
+        _code(),
+        datatype_defs=[DataType(name="NoPathRec", description=None, datecode=None)],
+        moduletype_defs=[ModuleTypeDef(name="NoPathType")],
+    )
+    no_path = SattLineProgram(name="NoPath", code=no_path_code, source_path=None)
+    root = _program("Root", source_path=prg / "Root.s")
+    project = SattLineProject.from_programs({"Root": root, "NoPath": no_path})
+    graph = ProjectGraph()
+
+    _analyze(project, graph, binding=_binding(prg), root_name="Root")
+
+    assert graph.view.program_names() == ("Root",)
+    assert graph.view.program_pictures().keys() == {"Root"}
+    assert graph.view.program_for("NoPath") is None
+    assert graph.view.origin_for_name("NoPath") is None
+    assert graph.view.source_files() == {prg / "Root.s"}
+    assert graph.view.source_file_libraries() == {prg / "Root.s": "prg"}
+    assert graph.view.source_dependencies() == {"ROOT": set()}
+    assert graph.view.library_dependencies() == {"PRG": set()}
+    assert all(item.name != "NoPathRec" for item in graph.view.loaded_datatype_defs())
+    assert all(item.name != "NoPathType" for item in graph.view.loaded_moduletype_defs())
+    assert "NOPATH" in graph.diagnostics.failures
+    assert "NOPATH" in graph.diagnostics.unavailable_libraries
+    assert "Missing code file for 'NoPath' (draft)" in graph.diagnostics.missing
+
+
+def test_processing_view_hides_unprocessed_and_later_failing_programs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prg = Path("/tmp/base/prg")
+    good = _program("Good", source_path=prg / "Good.s")
+    bad = _program("Bad", source_path=prg / "Bad.s")
+    project = SattLineProject.from_programs({"Good": good, "Bad": bad})
+    graph = ProjectGraph()
+    seen: dict[str, tuple[str, ...]] = {}
+    real_attach = parser_adapter_module.attach_graphics_companion
+
+    def spy(
+        bp: BasePicture,
+        *,
+        graphics: GraphicsModel | None,
+        companion_path: Path | None,
+        code_path: Path,
+        graph: ProjectGraph,
+        owner_name: str,
+        capacities: StringCapacities,
+        timing_sink: Callable[[str, str, float], None] | None = None,
+        status_callback: Callable[[str], None] | None = None,
+    ) -> GraphicsAttachments:
+        seen[owner_name] = graph.view.program_names()
+        if owner_name == "Bad":
+            raise RuntimeError("graphics exploded")
+        return real_attach(
+            bp,
+            graphics=graphics,
+            companion_path=companion_path,
+            code_path=code_path,
+            graph=graph,
+            owner_name=owner_name,
+            capacities=capacities,
+            timing_sink=timing_sink,
+            status_callback=status_callback,
+        )
+
+    monkeypatch.setattr(parser_adapter_module, "attach_graphics_companion", spy)
+
+    _analyze(project, graph, binding=_binding(prg), root_name="Good", extra_roots=("Bad",))
+
+    assert seen == {
+        "Good": ("Good",),
+        "Bad": ("Good", "Bad"),
+    }
+    assert graph.view.program_names() == ("Good",)
+    assert set(graph.diagnostics.failures) == {"BAD"}
+    assert set(graph.graphics_attachments) == {"Good"}
 
 
 def _failing_program(name: str, source_path: Path) -> SattLineProgram:
@@ -228,7 +292,7 @@ def test_convert_does_not_reindex_a_unit_that_already_failed() -> None:
     prg = Path("/tmp/base/prg")
     binding = _binding(prg)
     graph = ProjectGraph()
-    convert_project_into_graph(
+    _analyze(
         SattLineProject.from_programs({"A": _failing_program("A", prg / "A.s")}),
         graph,
         binding=binding,
@@ -237,7 +301,7 @@ def test_convert_does_not_reindex_a_unit_that_already_failed() -> None:
     assert set(graph.diagnostics.failures) == {"A"}
 
     consumer = _program("B", dependencies=("A",), source_path=prg / "B.s")
-    convert_project_into_graph(
+    _analyze(
         SattLineProject.from_programs(
             {
                 "A": _program("A", source_path=prg / "A.s"),
@@ -249,9 +313,9 @@ def test_convert_does_not_reindex_a_unit_that_already_failed() -> None:
         root_name="B",
     )
 
-    assert set(graph.ast_by_name) == {"B"}
+    assert set(graph.view.program_names()) == {"B"}
     assert set(graph.diagnostics.failures) == {"A"}
-    assert not set(graph.ast_by_name) & set(graph.diagnostics.failures)
+    assert not set(graph.view.program_names()) & set(graph.diagnostics.failures)
 
 
 def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> None:
@@ -263,13 +327,13 @@ def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> Non
     def build(*, load_broken_consumer: bool) -> ProjectGraph:
         binding = _binding(prg)
         graph = ProjectGraph()
-        convert_project_into_graph(
+        _analyze(
             SattLineProject.from_programs({"A": _failing_program("A", prg / "A.s")}),
             graph,
             binding=binding,
             root_name="A",
         )
-        convert_project_into_graph(
+        _analyze(
             SattLineProject.from_programs(
                 {
                     "A": _program("A", source_path=prg / "A.s"),
@@ -280,14 +344,14 @@ def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> Non
             binding=binding,
             root_name="B",
         )
-        convert_project_into_graph(
+        _analyze(
             SattLineProject.from_programs({"T": target}),
             graph,
             binding=binding,
             root_name="T",
         )
         if load_broken_consumer:
-            convert_project_into_graph(
+            _analyze(
                 SattLineProject.from_programs({"X": _failing_program("X", prg / "X.s")}),
                 graph,
                 binding=binding,
@@ -298,15 +362,15 @@ def test_an_unrelated_broken_consumer_leaves_the_target_graph_unchanged() -> Non
     plain = build(load_broken_consumer=False)
     with_broken_consumer = build(load_broken_consumer=True)
 
-    assert set(plain.ast_by_name) == {"B", "T"}
-    assert set(with_broken_consumer.ast_by_name) == {"B", "T"}
-    assert with_broken_consumer.root_origins == plain.root_origins
-    assert with_broken_consumer.moduletype_defs == plain.moduletype_defs
-    assert with_broken_consumer.datatype_defs == plain.datatype_defs
-    assert with_broken_consumer.source_files == plain.source_files
-    assert with_broken_consumer.source_file_libraries == plain.source_file_libraries
-    assert with_broken_consumer.source_dependencies == plain.source_dependencies
-    assert with_broken_consumer.library_dependencies == plain.library_dependencies
+    assert set(plain.view.program_names()) == {"B", "T"}
+    assert set(with_broken_consumer.view.program_names()) == {"B", "T"}
+    assert with_broken_consumer.view.root_origins() == plain.view.root_origins()
+    assert with_broken_consumer.view.loaded_moduletype_defs() == plain.view.loaded_moduletype_defs()
+    assert with_broken_consumer.view.loaded_datatype_defs() == plain.view.loaded_datatype_defs()
+    assert with_broken_consumer.view.source_files() == plain.view.source_files()
+    assert with_broken_consumer.view.source_file_libraries() == plain.view.source_file_libraries()
+    assert with_broken_consumer.view.source_dependencies() == plain.view.source_dependencies()
+    assert with_broken_consumer.view.library_dependencies() == plain.view.library_dependencies()
     assert set(with_broken_consumer.diagnostics.failures) == {"A", "X"}
 
 
@@ -321,14 +385,14 @@ def _definition_program(name: str, source_path: Path) -> SattLineProgram:
 
 
 def _assert_only_the_failure_is_recorded(graph: ProjectGraph) -> None:
-    assert graph.ast_by_name == {}
-    assert graph.root_origins == {}
-    assert graph.moduletype_defs == {}
-    assert graph.datatype_defs == {}
-    assert graph.source_files == set()
-    assert graph.source_file_libraries == {}
-    assert graph.source_dependencies == {}
-    assert graph.library_dependencies == {}
+    assert graph.view.program_names() == ()
+    assert graph.view.root_origins() == {}
+    assert graph.view.loaded_moduletype_defs() == ()
+    assert graph.view.loaded_datatype_defs() == ()
+    assert graph.view.source_files() == set()
+    assert graph.view.source_file_libraries() == {}
+    assert graph.view.source_dependencies() == {}
+    assert graph.view.library_dependencies() == {}
     assert graph.graphics_attachments == {}
     assert set(graph.diagnostics.failures) == {"A"}
     assert graph.diagnostics.missing == [graph.diagnostics.failures["A"].message]
@@ -349,31 +413,10 @@ def test_a_failing_stage_timing_sink_leaves_no_graph_trace() -> None:
         stage_timing_sink=raising_sink,
     )
     graph = ProjectGraph()
-    convert_project_into_graph(
+    _analyze(
         SattLineProject.from_programs({"A": _definition_program("A", prg / "A.s")}),
         graph,
         binding=binding,
-        root_name="A",
-    )
-
-    _assert_only_the_failure_is_recorded(graph)
-
-
-def test_a_failing_library_dependency_merge_leaves_no_graph_trace(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The dependency edge is recorded before the merge, so a failure there leaks nothing."""
-    prg = Path("/tmp/base/prg")
-
-    def fail_add_dependencies(_self: ProjectGraph, _library_name: str | None, _dep_libs: list[str]) -> None:
-        raise RuntimeError("dependency merge exploded")
-
-    monkeypatch.setattr(ProjectGraph, "add_library_dependencies", fail_add_dependencies)
-    graph = ProjectGraph()
-    convert_project_into_graph(
-        SattLineProject.from_programs({"A": _definition_program("A", prg / "A.s")}),
-        graph,
-        binding=_binding(prg),
         root_name="A",
     )
 
@@ -392,20 +435,26 @@ def test_a_successful_index_commits_every_definition_collection() -> None:
         stage_timing_sink=lambda name, stage, _duration: recorded.append((name, stage)),
     )
     graph = ProjectGraph()
-    convert_project_into_graph(
+    _analyze(
         SattLineProject.from_programs({"A": _definition_program("A", prg / "A.s")}),
         graph,
         binding=binding,
         root_name="A",
     )
 
-    assert set(graph.ast_by_name) == {"A"}
-    assert set(graph.root_origins) == {"A"}
-    assert set(graph.moduletype_defs) == {("PRG", "TYPE", "A.S")}
-    assert set(graph.datatype_defs) == {("PRG", "REC", "A.S")}
-    assert graph.source_files == {prg / "A.s"}
-    assert graph.source_file_libraries == {prg / "A.s": "prg"}
-    assert graph.library_dependencies == {"PRG": set()}
+    assert set(graph.view.program_names()) == {"A"}
+    assert set(graph.view.root_origins()) == {"A"}
+    moduletypes = graph.view.loaded_moduletype_defs()
+    datatypes = graph.view.loaded_datatype_defs()
+    assert {
+        (unit_key(item.origin_lib or ""), unit_key(item.name), unit_key(item.origin_file or "")) for item in moduletypes
+    } == {("PRG", "TYPE", "A.S")}
+    assert {
+        (unit_key(item.origin_lib or ""), unit_key(item.name), unit_key(item.origin_file or "")) for item in datatypes
+    } == {("PRG", "REC", "A.S")}
+    assert graph.view.source_files() == {prg / "A.s"}
+    assert graph.view.source_file_libraries() == {prg / "A.s": "prg"}
+    assert graph.view.library_dependencies() == {"PRG": set()}
     assert recorded == [("A", "index")]
     assert graph.diagnostics.failures == {}
 
@@ -423,7 +472,7 @@ def test_a_failed_root_drops_the_warnings_it_recorded() -> None:
         ),
     )
     graph = ProjectGraph()
-    convert_project_into_graph(
+    _analyze(
         SattLineProject.from_programs({"A": program}),
         graph,
         binding=_binding(prg),
@@ -445,36 +494,16 @@ def test_a_dependency_keeps_the_warning_it_recorded() -> None:
     )
     root = _program("B", dependencies=("A",), source_path=prg / "B.s")
     graph = ProjectGraph()
-    convert_project_into_graph(
+    _analyze(
         SattLineProject.from_programs({"A": dependency, "B": root}),
         graph,
         binding=_binding(prg),
         root_name="B",
     )
 
-    assert set(graph.ast_by_name) == {"A", "B"}
+    assert set(graph.view.program_names()) == {"A", "B"}
     assert graph.diagnostics.failures == {}
     assert graph.diagnostics.warnings == ["A: conflicting datecode"]
-
-
-def test_convert_ast_only_skips_graphics_and_indexing() -> None:
-    prg = Path("/tmp/base/prg")
-    binding = _binding(prg)
-    a = _program("A", source_path=prg / "A.s")
-    project = SattLineProject.from_programs({"A": a})
-    graph = ProjectGraph()
-    convert_project_into_graph(
-        project,
-        graph,
-        binding=binding,
-        root_name="A",
-        index_program_view=False,
-    )
-
-    assert set(graph.ast_by_name) == {"A"}
-    assert graph.moduletype_defs == {}
-    assert graph.library_dependencies == {}
-    assert graph.source_files == set()
 
 
 def test_load_parser_project_round_trip_hermetic(tmp_path: Path) -> None:
@@ -492,8 +521,8 @@ def test_load_parser_project_round_trip_hermetic(tmp_path: Path) -> None:
     assert project.get("Main").source_path == (program_dir / "Main.s").resolve()
 
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=binding, root_name="Main")
-    assert set(graph.ast_by_name) == {"Main", "Dep"}
+    _analyze(project, graph, binding=binding, root_name="Main")
+    assert set(graph.view.program_names()) == {"Main", "Dep"}
 
 
 def test_load_parser_project_raises_on_missing_target(tmp_path: Path) -> None:
@@ -552,9 +581,9 @@ def test_library_name_falls_through_to_program_root() -> None:
     root = _program("Root", dependencies=("A", "B", "C"), source_path=prg / "Root.s")
     project = SattLineProject.from_programs({p.name: p for p in (a, b, c, root)})
     graph = ProjectGraph()
-    convert_project_into_graph(project, graph, binding=_bound(prg), root_name="Root")
+    _analyze(project, graph, binding=_bound(prg), root_name="Root")
 
-    assert graph.library_dependencies["PRG"] == {"ABB", "LIBA", "LIBB"}
+    assert graph.view.library_dependencies()["PRG"] == {"ABB", "LIBA", "LIBB"}
 
 
 def test_load_parser_projects_keeps_the_targets_that_load(tmp_path: Path) -> None:
@@ -648,6 +677,22 @@ def test_load_parser_project_memo_partitions_by_validation_scope(tmp_path: Path)
     assert parse_only is not invoked
 
 
+def test_load_parser_project_memo_partitions_by_mode(tmp_path: Path) -> None:
+    program_dir = tmp_path / "prg"
+    program_dir.mkdir()
+    (program_dir / "Main.s").write_text(_SMALL_PROGRAM, encoding="utf-8")
+    (program_dir / "Main.x").write_text(_SMALL_PROGRAM, encoding="utf-8")
+
+    draft_binding = _binding(program_dir)
+    official_binding = replace(draft_binding, mode=CodeMode.OFFICIAL)
+    draft_project = load_parser_project(draft_binding, ["Main"])
+    official_project = load_parser_project(official_binding, ["Main"])
+
+    assert official_project is not draft_project
+    assert draft_project.get("Main").source_path == program_dir / "Main.s"
+    assert official_project.get("Main").source_path == program_dir / "Main.x"
+
+
 def test_convert_reuses_indexed_names_within_one_binding() -> None:
     prg = Path("/tmp/base/prg")
     binding = _binding(prg)
@@ -655,25 +700,25 @@ def test_convert_reuses_indexed_names_within_one_binding() -> None:
     b = _program("B", dependencies=("A",), source_path=prg / "B.s")
     graph = ProjectGraph()
     project = SattLineProject.from_programs({"A": a, "B": b})
-    convert_project_into_graph(
+    _analyze(
         project,
         graph,
         binding=binding,
         root_name="B",
     )
-    indexed_before = len(graph.moduletype_defs)
+    indexed_before = len(graph.view.loaded_moduletype_defs())
 
     c = _program("C", dependencies=("A",), source_path=prg / "C.s")
-    convert_project_into_graph(
+    _analyze(
         SattLineProject.from_programs({"A": a, "C": c}),
         graph,
         binding=binding,
         root_name="C",
     )
 
-    assert graph.ast_by_name["A"] is project.programs()["a"].code
-    assert len(graph.moduletype_defs) == indexed_before
-    assert set(graph.ast_by_name) == {"A", "B", "C"}
+    assert graph.view.program_for("A") is project.programs()["a"].code
+    assert len(graph.view.loaded_moduletype_defs()) == indexed_before
+    assert set(graph.view.program_names()) == {"A", "B", "C"}
 
 
 def test_new_lookup_reused_per_binding() -> None:
@@ -703,7 +748,7 @@ def test_convert_batched_extra_roots_indexes_each_once() -> None:
     r2 = _program("R2", dependencies=("A",), source_path=prg / "R2.s")
     project = SattLineProject.from_programs({p.name: p for p in (a, r1, r2)})
     graph = ProjectGraph()
-    convert_project_into_graph(
+    _analyze(
         project,
         graph,
         binding=_binding(prg),
@@ -711,10 +756,10 @@ def test_convert_batched_extra_roots_indexes_each_once() -> None:
         extra_roots=("R2",),
     )
 
-    assert set(graph.ast_by_name) == {"A", "R1", "R2"}
-    assert graph.ast_by_name["R1"] is project.programs()["r1"].code
-    assert graph.ast_by_name["R2"] is project.programs()["r2"].code
-    assert graph.library_dependencies["PRG"] == {"PRG"}
+    assert set(graph.view.program_names()) == {"A", "R1", "R2"}
+    assert graph.view.program_for("R1") is project.programs()["r1"].code
+    assert graph.view.program_for("R2") is project.programs()["r2"].code
+    assert graph.view.library_dependencies()["PRG"] == {"PRG"}
 
 
 def test_convert_extra_roots_records_each_missing_root() -> None:
@@ -722,7 +767,7 @@ def test_convert_extra_roots_records_each_missing_root() -> None:
     a = _program("A", source_path=prg / "A.s")
     project = SattLineProject.from_programs({"A": a})
     graph = ProjectGraph()
-    convert_project_into_graph(
+    _analyze(
         project,
         graph,
         binding=_binding(prg),
@@ -730,7 +775,7 @@ def test_convert_extra_roots_records_each_missing_root() -> None:
         extra_roots=("R2",),
     )
 
-    assert set(graph.ast_by_name) == {"A"}
+    assert set(graph.view.program_names()) == {"A"}
     assert any("'R1'" in entry for entry in graph.diagnostics.missing)
     assert any("'R2'" in entry for entry in graph.diagnostics.missing)
 
@@ -751,9 +796,12 @@ class _RecordingProject:
     captured: ClassVar[dict[str, object]] = {}
 
     @staticmethod
-    def load(**kwargs: object) -> str:
+    def load(**kwargs: object) -> SimpleNamespace:
         _RecordingProject.captured.update(kwargs)
-        return "project"
+        return SimpleNamespace(
+            load_stats=LoadStats(),
+            cache_info=SimpleNamespace(enabled=False, disabled_reason=CacheDisabledReason.PRIVACY),
+        )
 
 
 def _record_parser_load(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:

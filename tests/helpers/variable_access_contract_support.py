@@ -4,8 +4,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from sattlint.analyzers import _dependency_usage_scope_support as dependency_scope_module
 from sattlint.analyzers.dataflow import DataflowAnalyzer
+from sattlint.analyzers.shared import dependency_usage_scope_support as dependency_scope_module
 from sattlint.analyzers.variables import _variables_access as variables_access_module
 from sattlint.analyzers.variables import _variables_contracts as variables_contracts_module
 from sattlint.parser_api import RecordGraph

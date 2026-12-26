@@ -21,8 +21,9 @@ it needs.
 
 The parser owns these facts and their lookup rules. SattLint does not keep a
 second symbol table, type graph, or semantic snapshot. A loaded `ProjectGraph`
-carries the live parser project for read-only surfaces such as `sattlint
-inspect` and Change Review; it is excluded from pickled state.
+carries the parser project as its primary model for analysis, `sattlint
+inspect`, and Change Review; `ProjectView` derives analyzer-facing maps and the
+base-picture view from that project on demand.
 
 ### Definitions and references
 
@@ -157,6 +158,21 @@ when the parser selects one.
 
 The analyzer adapter resolves module types through the loaded parser project
 and records whether the selected definition belongs to the analyzed origin.
+
+## Module contracts
+
+An analyzer that needs configured parameter values, including library contract
+identity checks and alarm integrity, reads the parser's concrete instance
+scopes and parameter bindings through one shared adapter. Only the selected
+mapping or formal default is extracted for one synthetic definition or instance
+path. A synthetic `TypeDef:` path is mapped to its concrete instance before the
+lookup. A path with no instance scope is treated as unconfigured instead of
+being re-resolved from AST parameter mappings. Reading the concrete scopes uses
+parser-owned targeted expansions cached on the parser project index: analyzers
+collect the concrete instance paths they query and share one scoped view per
+run instead of expanding the whole unit's storage. Because each targeted scope
+has its own expansion budget, deep contracts can resolve on units where the
+whole-unit expansion exceeded its budget and skipped those paths.
 
 ## Datatype leaf indexing
 

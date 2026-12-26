@@ -144,6 +144,19 @@ def _analyze_command(
     return command
 
 
+def _prewarm_command(*, project_path: Path) -> list[str]:
+    return [
+        sys.executable,
+        "-P",
+        "-m",
+        ANALYZE_MODULE,
+        "prewarm",
+        "--project",
+        str(project_path),
+        "--quiet",
+    ]
+
+
 def _json_payload(text: str) -> JsonValue:
     """Decode one JSON document, or ``None`` when the text is not JSON."""
     try:
@@ -360,6 +373,64 @@ def _stream_child_output(
     return lines
 
 
+def run_prewarm_in_subprocess(
+    cfg: ConfigDict,
+    selected_keys: Sequence[str],
+    *,
+    emit_output_fn: Callable[[str], None] | None = None,
+    cancellation: AnalysisCancellation | None = None,
+) -> bool:
+    """Populate stale analyzer reports in a child process without run history.
+
+    The child runs the report-cache-only prewarm path, writes no run record,
+    skips per-run analyzers, and exits when the cache entries are persisted.
+    Output lines stream from stderr as they arrive; cancellation stops the
+    child process tree before the temporary project is removed.
+    """
+    if cancellation is not None and cancellation.cancelled:
+        return False
+    emit: Callable[[str], None] = _ignore_output if emit_output_fn is None else emit_output_fn
+    temporary, project_path = _temporary_project(cfg, selected_keys)
+    process: subprocess.Popen[str] | None = None
+    try:
+        environment = {
+            **os.environ,
+            "PYTHONUTF8": "1",
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONSAFEPATH": "1",
+        }
+        process = subprocess.Popen(
+            _prewarm_command(project_path=project_path),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            env=environment,
+            **process_group_spawn_kwargs(),
+        )
+        if cancellation is not None:
+            cancellation.attach(process)
+        _stream_child_output(
+            process,
+            emit=emit,
+            progress=None,
+            cancellation=cancellation,
+        )
+        return_code = process.wait()
+        return return_code == 0 and (cancellation is None or not cancellation.cancelled)
+    finally:
+        if process is not None:
+            if cancellation is not None:
+                cancellation.detach(process)
+            if process.poll() is None:
+                terminate_process_tree(process, force=True)
+                with suppress(OSError, subprocess.TimeoutExpired):
+                    process.wait(timeout=2)
+        temporary.cleanup()
+
+
 def run_checks_result_in_subprocess(
     cfg: ConfigDict,
     selected_keys: Sequence[str],
@@ -486,4 +557,4 @@ def run_checks_result_in_subprocess(
             temporary.cleanup()
 
 
-__all__ = ["run_checks_result_in_subprocess"]
+__all__ = ["run_checks_result_in_subprocess", "run_prewarm_in_subprocess"]

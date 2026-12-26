@@ -35,6 +35,7 @@ def build_default_analyzers() -> list[AnalyzerSpec]:
             category=template.category,
             enabled=template.enabled,
             scope=template.scope,
+            slow=template.slow,
             default_severity=template.default_severity,
             kinds=template.kinds,
         )

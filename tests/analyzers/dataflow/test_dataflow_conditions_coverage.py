@@ -22,6 +22,7 @@ from sattline_parser.models.ast_model import (
     IntLiteral,
     ModuleCode,
     ModuleHeader,
+    ModuleTypeInstance,
     ParameterMapping,
     ScalarDatatype,
     SingleModule,
@@ -41,7 +42,19 @@ from sattline_parser.models.expressions import (
 )
 
 from sattlint.analyzers.dataflow import DataflowAnalyzer
-from sattlint.analyzers.dataflow._dataflow_common import invert_compare_operator
+from sattlint.analyzers.dataflow._dataflow_common import (
+    CONSTANT_TRACE_PREFIX,
+    INITIALIZED,
+    OLD_PREFIX,
+    PENDING_PREFIX,
+    UNKNOWN,
+    ConstantTrace,
+    DataflowState,
+    PendingWrite,
+    StateMap,
+    StateValue,
+    invert_compare_operator,
+)
 from sattlint.analyzers.dataflow._dataflow_condition_expr import (
     bool_op_operands,
     bool_op_operator,
@@ -51,6 +64,7 @@ from sattlint.analyzers.dataflow._dataflow_condition_expr import (
     unary_op_operand,
     unary_op_operator,
 )
+from sattlint.analyzers.dataflow._dataflow_scope_support import resolve_variable_in_scope
 from sattlint.resolution import ScopeContext
 from sattlint.utils.casefolding import identifier_key
 
@@ -95,13 +109,7 @@ def _prepare() -> tuple[DataflowAnalyzer, ScopeContext, list[Variable]]:
             modulecode=ModuleCode(equationblocks=[], sequences=[]),
         )
     )
-    context = analyzer.build_scope_context(
-        variables,
-        param_mappings={},
-        module_path=["Root"],
-        current_library=None,
-        parent_context=None,
-    )
+    context = analyzer.context_builder.build_for_basepicture()
     return analyzer, context, variables
 
 
@@ -336,27 +344,21 @@ def _mapping(target: VarRef, source: VarRef | None) -> ParameterMapping:
     )
 
 
-def _root_scope() -> tuple[DataflowAnalyzer, ScopeContext, Variable]:
-    shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
-    analyzer = DataflowAnalyzer(
-        BasePicture(
-            header=_hdr("Root"),
-            localvariables=[shared],
-            modulecode=ModuleCode(equationblocks=[], sequences=[]),
-        )
+def _root_picture(
+    *,
+    shared: Variable | None = None,
+    submodules: list[SingleModule | FrameModule | ModuleTypeInstance] | None = None,
+) -> BasePicture:
+    return BasePicture(
+        header=_hdr("Root"),
+        localvariables=[] if shared is None else [shared],
+        submodules=[] if submodules is None else submodules,
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
     )
-    parent = analyzer.build_scope_context(
-        [shared],
-        param_mappings={},
-        module_path=["Root"],
-        current_library=None,
-        parent_context=None,
-    )
-    return analyzer, parent, shared
 
 
 def test_a_child_mapping_projects_the_source_symbol_it_writes() -> None:
-    analyzer, parent, _shared = _root_scope()
+    shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     writable_child = FrameModule(
         header=_hdr("Writable"),
         parametermappings=[_mapping(_ref("Target"), _ref("Shared"))],
@@ -399,18 +401,24 @@ def test_a_child_mapping_projects_the_source_symbol_it_writes() -> None:
     )
     module = SingleModule(
         header=_hdr("Child"),
-        localvariables=[_shared],
+        localvariables=[shared],
         submodules=[writable_child, blank_child, unresolved_child, global_child, missing_source_child],
         modulecode=ModuleCode(equationblocks=[], sequences=[]),
     )
+    analyzer = DataflowAnalyzer(_root_picture(shared=shared, submodules=[module]))
+    parent = analyzer.context_builder.build_for_basepicture()
 
     context = analyzer.build_single_context(module, parent, ["Root", "Child"])
 
+    assert context.submodule_mapped_source_keys == set()
+    mapped = analyzer._mapped_source_keys_for_scope(context)
+    assert mapped == frozenset({("ROOT", "CHILD", "SHARED")})
+    assert analyzer._mapped_source_keys_for_scope(context) is mapped
     assert context.submodule_mapped_source_keys == {("ROOT", "CHILD", "SHARED")}
 
 
 def test_parameter_mappings_drop_unusable_targets_and_unresolved_sources() -> None:
-    analyzer, parent, shared = _root_scope()
+    shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
     legacy_source = _ref("Shared")
     module = SingleModule(
         header=_hdr("Child"),
@@ -428,6 +436,8 @@ def test_parameter_mappings_drop_unusable_targets_and_unresolved_sources() -> No
             _mapping(_ref("Missing"), _ref("Missing")),
         ],
     )
+    analyzer = DataflowAnalyzer(_root_picture(shared=shared, submodules=[module]))
+    parent = analyzer.context_builder.build_for_basepicture()
 
     context = analyzer.build_single_context(module, parent, ["Root", "Child"])
 
@@ -436,7 +446,9 @@ def test_parameter_mappings_drop_unusable_targets_and_unresolved_sources() -> No
 
 
 def test_parameter_mapping_builder_resolves_local_strings_and_globals() -> None:
-    analyzer, parent, shared = _root_scope()
+    shared = Variable(name="Shared", datatype=ScalarDatatype.INTEGER)
+    analyzer = DataflowAnalyzer(_root_picture(shared=shared))
+    parent = analyzer.context_builder.build_for_basepicture()
     mappings = [
         _mapping(_ref("Target"), _ref("Shared")),
         ParameterMapping(
@@ -470,31 +482,113 @@ def test_parameter_mapping_builder_resolves_local_strings_and_globals() -> None:
     resolved = analyzer._build_parameter_mappings(mappings, parent)
 
     assert set(resolved) == {"TARGET", "TEXTTARGET", "GLOBALTARGET"}
-    assert resolved["TARGET"] == (shared, "", ["Root"], ["Root"])
-    assert resolved["TEXTTARGET"] == (shared, "", ["Root"], ["Root"])
-    assert resolved["GLOBALTARGET"] == (shared, "Leaf", ["Root"], ["Root"])
+    assert resolved["TARGET"] == (shared, "", ["Root"], ["Root<BP>"])
+    assert resolved["TEXTTARGET"] == (shared, "", ["Root"], ["Root<BP>"])
+    assert resolved["GLOBALTARGET"] == (shared, "Leaf", ["Root"], ["Root<BP>"])
 
 
 def test_scope_context_marks_unmapped_interface_parameters_for_library_targets() -> None:
     parameter = Variable(name="InterfaceParam", datatype=ScalarDatatype.INTEGER)
     local = Variable(name="InterfaceLocal", datatype=ScalarDatatype.INTEGER)
+    module = SingleModule(
+        header=_hdr("Child"),
+        moduleparameters=[parameter],
+        localvariables=[local],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
     analyzer = DataflowAnalyzer(
-        BasePicture(
-            header=_hdr("Root"),
-            localvariables=[parameter, local],
-            modulecode=ModuleCode(equationblocks=[], sequences=[]),
-        ),
+        _root_picture(submodules=[module]),
         analyzed_target_is_library=True,
     )
+    parent = analyzer.context_builder.build_for_basepicture()
 
-    context = analyzer._build_scope_context(
-        [parameter, local],
-        param_mappings={},
-        module_path=["Root"],
-        current_library="RootLib",
-        parent_context=None,
-        moduleparameter_keys=frozenset({identifier_key("InterfaceParam")}),
-    )
+    context = analyzer.build_single_context(module, parent, ["Root", "Child"])
 
     assert context.env[identifier_key("InterfaceParam")] is parameter
     assert analyzer._unmapped_interface_parameter_ids == {id(parameter)}
+
+
+class _StubScopeContext:
+    def __init__(self, result: tuple[Variable | None, str, list[str], list[str]]) -> None:
+        self.result = result
+        self.names: list[str] = []
+
+    def resolve_variable(self, name: str) -> tuple[Variable | None, str, list[str], list[str]]:
+        self.names.append(name)
+        return self.result
+
+
+def test_a_dotted_reference_resolves_its_root_and_keeps_the_field_suffix() -> None:
+    variable = Variable(name="Record", datatype=ScalarDatatype.INTEGER)
+    prefixed = _StubScopeContext((variable, "Prefix", ["Root"], ["Root"]))
+
+    resolved = resolve_variable_in_scope(cast(ScopeContext, prefixed), "Record.Field.Sub")
+
+    assert resolved == (variable, "Prefix.Field.Sub", ["Root"], ["Root"])
+    assert prefixed.names == ["Record"]
+
+    plain = _StubScopeContext((variable, "", ["Root"], ["Root"]))
+    assert resolve_variable_in_scope(cast(ScopeContext, plain), "Record.Field") == (
+        variable,
+        "Field",
+        ["Root"],
+        ["Root"],
+    )
+    assert resolve_variable_in_scope(cast(ScopeContext, plain), "Record") == (
+        variable,
+        "",
+        ["Root"],
+        ["Root"],
+    )
+    assert plain.names == ["Record", "Record"]
+
+
+def _state_snapshot(state: StateMap) -> dict[tuple[str, ...], StateValue]:
+    return {key: state[key] for key in state}
+
+
+def test_expression_call_output_preserves_partitions_and_matches_dict_state() -> None:
+    partitioned_analyzer, partitioned_context, _ = _prepare()
+    dict_analyzer, dict_context, _ = _prepare()
+    pending_b = PendingWrite(
+        key=("ROOT", "B"),
+        root_key=("ROOT", "B"),
+        display_name="B",
+        sites=("EQ:Main",),
+    )
+    trace_b = ConstantTrace(last_value=7, read_since_write=False)
+    pending_a = PendingWrite(
+        key=("ROOT", "A"),
+        root_key=("ROOT", "A"),
+        display_name="A",
+        sites=("IF:BRANCH:0",),
+    )
+    trace_a = ConstantTrace(last_value=1, read_since_write=False)
+    flat: dict[tuple[str, ...], StateValue] = {
+        ("ROOT", "A"): 1,
+        ("ROOT", "B"): 2,
+        ("ROOT", "TEXT"): "12",
+        (*OLD_PREFIX, "ROOT", "B"): 3,
+        (*PENDING_PREFIX, "ROOT", "A"): pending_a,
+        (*PENDING_PREFIX, "ROOT", "B"): pending_b,
+        (*CONSTANT_TRACE_PREFIX, "ROOT", "A"): trace_a,
+        (*CONSTANT_TRACE_PREFIX, "ROOT", "B"): trace_b,
+    }
+    partitioned = DataflowState.from_mapping(flat)
+    plain: StateMap = dict(flat)
+    call = FuncCall(name="StringToInteger", args=(_ref("Text"), _ref("A")))
+
+    assert partitioned_analyzer._evaluate_expression(call, partitioned_context, ["Root"], partitioned) is UNKNOWN
+    assert dict_analyzer._evaluate_expression(call, dict_context, ["Root"], plain) is UNKNOWN
+
+    assert _state_snapshot(partitioned) == plain
+    assert partitioned == plain
+    assert partitioned.get(("ROOT", "A")) is INITIALIZED
+    assert partitioned.get((*CONSTANT_TRACE_PREFIX, "ROOT", "A")) is None
+    assert partitioned.pending[("ROOT", "B")] is pending_b
+    assert partitioned.constant_traces[("ROOT", "B")] is trace_b
+    assert partitioned.old_values[("ROOT", "B")] == 3
+    assert partitioned.scalars[("ROOT", "B")] == 2
+    assert (*PENDING_PREFIX, "ROOT", "B") in partitioned
+    assert (*CONSTANT_TRACE_PREFIX, "ROOT", "B") in partitioned
+    assert (*OLD_PREFIX, "ROOT", "B") in partitioned

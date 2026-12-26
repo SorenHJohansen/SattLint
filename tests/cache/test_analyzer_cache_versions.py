@@ -54,64 +54,64 @@ def _is_wiring(path: Path) -> bool:
 #: one the failure message reports.
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "459aa135388e936f23eab506311e8a47c68d1e73519fc24e3c73b719785fe816",
+        "2026-12-26-contract-scope-batch-1",
+        "dd9150b297208ab44c16ba68cb6daeffd8d44f5ed5ae77998cce3dec61dab6e7",
     ),
     "comment-code": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "84383b05e5395e18de42cd525c4eb8d3e6fb9cd048c19e5555d67ac341779a1e",
+        "2026-12-26-comment-code-ast-1",
+        "5c1e344c49e18dfd59c72b477da361b3e03ab808040618c1b5bff69015d987d5",
     ),
     "cyclomatic-complexity": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "4e9b83593a36a0889cc99d27f555cab8dea9179433867759821a9ef5e7770d87",
+        "2026-12-25-analyzer-metadata-1",
+        "d6dcad2439a30d14bd673d07c31fbb232959ce8902344a67384255a63a3e1385",
     ),
     "dataflow": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "e03e594d301bcbc08c2b5ee2829fa1674219789ebd1a18c914c93fba3ad8ef9e",
+        "2026-12-26-dataflow-partition-1",
+        "1a7e3b41a8e110a8a968a8075ad2ee62c0ee6ccc13a8f6b49a6f6f960b821ec8",
     ),
     "datatype-fields": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "e4cfc25adbfe46de54c004dde46323fdb6c6607bfc29ee0e55828601865f2fdc",
+        "2026-12-25-analyzer-metadata-1",
+        "f10c9a790dfc4afb136ac808b6d22a69ec360545153c63bb3cdf32f348884651",
     ),
     "icf": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "308a12dddfd5d06c04b9e254b706e7a1ee0ec1ae622ec502e93e3b34f5e93997",
+        "2026-12-25-analyzer-metadata-1",
+        "a61ebca93bed2e482499aeadbf89369eb89f98558b8a390119281cd34139bb00",
     ),
     "library-contracts": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "912a0b0fb98ffdc5eba54e8817de8e0b2401bb8dd8e77b9be5a7e04e1ed96678",
+        "2026-12-26-contract-scope-batch-1",
+        "670b81acb1e31f38b30d22b4e9a1164f8acc9fdfe7f07aa329b5f433505a787e",
     ),
     "module-layout": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "d1847d2e0df51d9ffd2bd2591ebb52d8be6a98ceda445281549076c2e39692c0",
+        "2026-12-25-analyzer-metadata-1",
+        "ceed6241a2e98f92a620283d269f14dc891270c8926b12c17189a3d1b7ceb892",
     ),
     "moduletype-usage": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "cdf57e53b2e2673cc6863f96138e0fc382c575fd44cfb0e33ad74b41eba571c0",
+        "2026-12-25-analyzer-metadata-1",
+        "49ae20bc64c5570cb7d8e3397b2a4f1a89a0f0bb7c91d8a63df30181a09ea199",
     ),
     "picture-display-paths": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "c4bdc3a04095603b783134809dd2d6cfb32240e7411ec2e37ec045e2ce393405",
+        "2026-12-25-analyzer-metadata-1",
+        "c5ee2b636bdb84aab5ac6e1a89a03ce45091dd0275c18318727c180d53b99ee8",
     ),
     "same-cycle": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "790f1f3dd5f26095bc08f3f89aadea975fd3238565e4232d2346b2df07210c6f",
+        "2026-12-25-analyzer-metadata-1",
+        "68e322e6d6a1948e8950e9de8bace1d333296851b47b97743a23aaed0a65e2a2",
     ),
     "sfc": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "ec548eb8578a6fa19e9c7ba9ce245b584c814f6fb0637a78b3c3213cf747858b",
+        "2026-12-25-analyzer-metadata-1",
+        "e1cd8cd84e8bcd5a8db4349311ec5f3dfcfb1871fcc35f7cbfadbd50915355a8",
     ),
     "string-capacity": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "e7c53776bea02e7e69d6440b139600d51c9b98c1941afed37283365c2061d0ae",
+        "2026-12-25-analyzer-metadata-1",
+        "88f6c5d835f72460c232cc455287bb491281942add9b4c111021aacf94c2b0fa",
     ),
     "string-style": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "e7c53776bea02e7e69d6440b139600d51c9b98c1941afed37283365c2061d0ae",
+        "2026-12-25-analyzer-metadata-1",
+        "88f6c5d835f72460c232cc455287bb491281942add9b4c111021aacf94c2b0fa",
     ),
     "variables": (
-        "2026-12-21-parser-adoption-plugins-2",
-        "a69f26356694686aa5e4d433d521be4ad408cf32c7f51fa3694516abf583aa69",
+        "2026-12-25-analyzer-metadata-1",
+        "4cc6409ca38c4e9d475795f2d07b11e302e0da8fe0ea9e8a2ba8c7bfb4354c65",
     ),
 }
 

@@ -9,6 +9,7 @@ from typing import Literal, TypeGuard, cast
 from lark.exceptions import UnexpectedInput
 
 from ..config.types import ConfigDict
+from ..core.instrumentation import record_root_listing
 from ..models.project_graph import ProjectFailure
 from ..parser_api import describe_parse_error, load_source_text
 from ..utils.casefolding import dedupe_unit_names, unit_equal, unit_key
@@ -380,6 +381,7 @@ def configured_icf_files(cfg: ConfigDict) -> tuple[Path | None, list[Path]]:
         return icf_dir, []
 
     icf_files = sorted(path for path in icf_dir.iterdir() if path.is_file() and path.suffix.lower() == ".icf")
+    record_root_listing()
     return icf_dir, icf_files
 
 

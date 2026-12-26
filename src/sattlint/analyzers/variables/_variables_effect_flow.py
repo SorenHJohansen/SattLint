@@ -21,6 +21,9 @@ from ._variables_effect_sources import (
     collect_function_input_effect_keys as _collect_function_input_effect_keys,
 )
 from ._variables_mapping_refs import (
+    ResolvedMappingEntry,
+)
+from ._variables_mapping_refs import (
     mapping_source_ref as _mapping_source_ref,
 )
 from ._variables_mapping_refs import (
@@ -76,6 +79,7 @@ class MappingPropagation:
     external_typename: str | None
     parent_context: ScopeContext | None = None
     child_context: ScopeContext | None = None
+    source_resolution: ResolvedMappingEntry | None = None
 
 
 class EffectFlowTracker:
@@ -109,6 +113,7 @@ class EffectFlowTracker:
         # and revalidate identity so an id cannot be reused by a new list.
         self._folded_path_cache: dict[int, tuple[list[str], tuple[str, ...]]] = {}
         self._resolved_effect_key_cache: dict[tuple[int, str], tuple[ScopeContext, EffectKey | None]] = {}
+        self._variable_effect_key_cache: dict[tuple[int, tuple[str, ...]], tuple[Variable, EffectKey]] = {}
         # Effective output keys form a monotone reverse reachability closure
         # over edges that only grow during one run. Keep reverse adjacency and
         # extend the closure incrementally instead of rebuilding it for every
@@ -130,6 +135,8 @@ class EffectFlowTracker:
         self._effective_output_cache.clear()
         self._folded_path_cache.clear()
         self._resolved_effect_key_cache.clear()
+        self._variable_effect_key_cache.clear()
+        self._control_sources.clear()
 
     def _folded_path_segments(self, decl_module_path: list[str]) -> tuple[str, ...]:
         cached = self._folded_path_cache.get(id(decl_module_path))
@@ -143,12 +150,19 @@ class EffectFlowTracker:
         self,
         variable: Variable,
         decl_module_path: list[str],
+        *,
+        folded_path: tuple[str, ...] | None = None,
     ) -> tuple[str, ...]:
         """Get the canonical effect key for a variable declaration."""
-        folded_path = self._folded_path_segments(decl_module_path)
-        key = (*folded_path, identifier_key(variable.name))
+        resolved_path = self._folded_path_segments(decl_module_path) if folded_path is None else folded_path
+        cache_key = (id(variable), resolved_path)
+        cached = self._variable_effect_key_cache.get(cache_key)
+        if cached is not None and cached[0] is variable:
+            return cached[1]
+        key = (*resolved_path, identifier_key(variable.name))
         if self.enabled and key not in self._effect_flow_display_names:
             self._effect_flow_display_names[key] = ".".join((*decl_module_path, variable.name))
+        self._variable_effect_key_cache[cache_key] = (variable, key)
         return key
 
     def resolve_effect_key(
@@ -182,7 +196,11 @@ class EffectFlowTracker:
         name = identifier_key(variable.name)
         while owner.parent_context is not None and owner.parent_context.env.get(name) is variable:
             owner = owner.parent_context
-        return self.effect_key_for_variable(variable, owner.module_path)
+        return self.effect_key_for_variable(
+            variable,
+            owner.module_path,
+            folded_path=getattr(owner, "folded_module_path", None),
+        )
 
     def mapping_source_effect_key(
         self,
@@ -233,15 +251,50 @@ class EffectFlowTracker:
             return None
         return self._declaration_effect_key(variable, context)
 
+    def source_effect_key_from_resolution(
+        self,
+        resolution: ResolvedMappingEntry,
+        *,
+        external: bool = False,
+        parent_context: ScopeContext | None = None,
+    ) -> tuple[str, ...] | None:
+        """Resolve an effect key from one pre-resolved mapping source."""
+        if external:
+            full_source = resolution.full_source_name
+            if full_source is None or parent_context is None:
+                return None
+            if resolution.mapping.is_source_global:
+                source_base = full_source.partition(".")[0]
+                local_variable = parent_context.env.get(identifier_key(source_base))
+                if local_variable is not None:
+                    return self._declaration_effect_key(local_variable, parent_context)
+                variable, _field_path, decl_path, _display_path = parent_context.resolve_variable(full_source)
+                if variable is None:
+                    return None
+                return self.effect_key_for_variable(variable, list(decl_path))
+        variable = resolution.effect_variable
+        if variable is None:
+            return None
+        local_context = resolution.effect_local_context
+        if local_context is not None:
+            return self._declaration_effect_key(variable, local_context)
+        return self.effect_key_for_variable(variable, list(resolution.effect_decl_path or ()))
+
     def record_external_mapping_input(
         self,
         mapping: ParameterMapping,
         parent_env: dict[str, Variable],
         parent_context: ScopeContext,
+        *,
+        source_resolution: ResolvedMappingEntry | None = None,
     ) -> None:
         if not self.enabled:
             return
-        key = self.mapping_source_effect_key(mapping, parent_env=parent_env, parent_context=parent_context)
+        key = (
+            self.source_effect_key_from_resolution(source_resolution)
+            if source_resolution is not None
+            else self.mapping_source_effect_key(mapping, parent_env=parent_env, parent_context=parent_context)
+        )
         if key is not None:
             self._external_effect_sinks.add(key)
 
@@ -281,7 +334,13 @@ class EffectFlowTracker:
             yield
             return
         sources = self.collect_expression_effect_sources(conditions, context)
-        if not sources:
+        with self.conditional_effect_sources(sources):
+            yield
+
+    @contextmanager
+    def conditional_effect_sources(self, sources: set[tuple[str, ...]]) -> Generator[None]:
+        """Nest already-resolved conditional effect sources for a planned replay."""
+        if not self.enabled or not sources:
             yield
             return
         self._control_sources.append(sources)
@@ -531,11 +590,14 @@ class EffectFlowTracker:
         source_field_path: str,
         decl_path: list[str],
         parent_context: ScopeContext | None,
-        parent_env: dict[str, Variable],
+        resolved_source_key: tuple[str, ...] | None = None,
+        use_resolved_source_key: bool = False,
     ) -> None:
         """Conservatively treat an external mapping source as read and written."""
         if parent_context is not None:
-            source_key = self.resolve_effect_key(full_source, parent_context)
+            source_key = (
+                resolved_source_key if use_resolved_source_key else self.resolve_effect_key(full_source, parent_context)
+            )
             if source_key is not None:
                 self._external_effect_sinks.add(source_key)
 
@@ -543,26 +605,9 @@ class EffectFlowTracker:
         if decl_path:
             display_path.append(decorate_segment(decl_path[0], "BP"))
             display_path.extend(decl_path[1:])
-        if parent_context is not None and parent_context.session is not None:
-            lexical = parent_context.session.scope_at_logical(decl_path)
-            use_context = ScopeContext(
-                session=parent_context.session,
-                primary=lexical,
-                module_path=decl_path.copy(),
-                display_module_path=display_path,
-                current_library=parent_context.current_library,
-                current_file=parent_context.current_file,
-                parent_context=None,
-            )
-        else:
-            use_context = ScopeContext(
-                env=parent_env,
-                param_mappings={},
-                module_path=decl_path.copy(),
-                display_module_path=display_path,
-                current_file=parent_context.current_file if parent_context is not None else None,
-                parent_context=None,
-            )
+        if parent_context is None:
+            raise RuntimeError("external mapping propagation requires a parser scope context")
+        use_context = parent_context.with_path(decl_path.copy(), display_path)
 
         usage = self._get_usage(src_var)
         if source_field_path:
@@ -590,18 +635,27 @@ class EffectFlowTracker:
         external_typename = request.external_typename
         parent_context = request.parent_context
         child_context = request.child_context
+        source_resolution = request.source_resolution
         target_ref = _mapping_target_ref(pm)
         target_name = varname_base(target_ref) if target_ref is not None else None
 
         if child_context is not None and target_name is not None:
             target_var = child_context.env.get(identifier_key(target_name))
-            source_key = self.mapping_source_effect_key(
-                pm,
-                parent_env=parent_env,
-                parent_context=parent_context,
+            source_key = (
+                self.source_effect_key_from_resolution(source_resolution)
+                if source_resolution is not None
+                else self.mapping_source_effect_key(
+                    pm,
+                    parent_env=parent_env,
+                    parent_context=parent_context,
+                )
             )
             if target_var is not None and source_key is not None:
-                target_key = self.effect_key_for_variable(target_var, child_context.module_path)
+                target_key = self.effect_key_for_variable(
+                    target_var,
+                    child_context.module_path,
+                    folded_path=getattr(child_context, "folded_module_path", None),
+                )
                 if child_used_reads is not None and target_name in child_used_reads:
                     self.record_effect_flow(source_key, target_key)
                 if child_used_writes is not None and target_name in child_used_writes:
@@ -609,33 +663,50 @@ class EffectFlowTracker:
 
         # GLOBAL: resolve by walking up scopes, and only mark if parameter is used
         if pm.is_source_global:
-            full_source = _mapping_source_ref(pm)
-            if full_source is None:
-                return
-
-            source_parts = full_source.split(".", 1)
-            source_base = source_parts[0]
-            source_field_path = source_parts[1] if len(source_parts) > 1 else ""
-
-            if parent_context is not None:
-                src_var, _decl_path, _decl_display = parent_context.resolve_global_name(source_base)
+            if source_resolution is not None:
+                full_source = source_resolution.full_source_name
+                if full_source is None:
+                    return
+                source_field_path = source_resolution.nearest_field_path
+                src_var = source_resolution.source_variable
             else:
-                src_var = parent_env.get(identifier_key(source_base))
-                if src_var is None:
-                    src_var = self._lookup_global_variable(source_base)
+                full_source = _mapping_source_ref(pm)
+                if full_source is None:
+                    return
+
+                source_parts = full_source.split(".", 1)
+                source_base = source_parts[0]
+                source_field_path = source_parts[1] if len(source_parts) > 1 else ""
+
+                if parent_context is not None:
+                    src_var, _decl_path, _decl_display = parent_context.resolve_global_name(source_base)
+                else:
+                    src_var = parent_env.get(identifier_key(source_base))
+                    if src_var is None:
+                        src_var = self._lookup_global_variable(source_base)
 
             if src_var is None:
                 return
 
             # External types: conservatively treat mapping as read+written
             if external_typename is not None:
+                external_key = (
+                    self.source_effect_key_from_resolution(
+                        source_resolution,
+                        external=True,
+                        parent_context=parent_context,
+                    )
+                    if source_resolution is not None
+                    else None
+                )
                 self._propagate_external_mapping_usage(
                     src_var=src_var,
                     full_source=full_source,
                     source_field_path=source_field_path,
                     decl_path=parent_path,
                     parent_context=parent_context,
-                    parent_env=parent_env,
+                    resolved_source_key=external_key,
+                    use_resolved_source_key=source_resolution is not None,
                 )
                 return
 
@@ -662,33 +733,43 @@ class EffectFlowTracker:
             return
 
         # Extract full source path with fields
-        full_source = _mapping_source_ref(pm)
-        if full_source is None:
-            return
+        if source_resolution is not None:
+            full_source = source_resolution.full_source_name
+            if full_source is None:
+                return
+            source_base = identifier_key(full_source.partition(".")[0])
+            source_field_path = source_resolution.source_field_path
+            written_field_path = source_resolution.nearest_field_path
+            src_var = source_resolution.source_variable
+            decl_path = list(source_resolution.source_decl_path)
+        else:
+            full_source = _mapping_source_ref(pm)
+            if full_source is None:
+                return
 
-        # Parse the source to get base and field path
-        source_parts = full_source.split(".", 1)
-        source_base = identifier_key(source_parts[0])
-        source_field_path = source_parts[1] if len(source_parts) > 1 else ""
+            # Parse the source to get base and field path
+            source_parts = full_source.split(".", 1)
+            source_base = identifier_key(source_parts[0])
+            source_field_path = source_parts[1] if len(source_parts) > 1 else ""
 
-        # Resolve the actual. The immediate parent environment holds the scope's
-        # declarations, so it keeps the seam semantics when the actual is local.
-        # A frame's environment holds only its own declarations, so fall back to the
-        # scope chain, which finds an actual declared in an ancestor; the global index
-        # is the last resort for a reference the scope chain cannot resolve.
-        written_field_path = source_field_path
-        src_var: Variable | None = parent_env.get(source_base)
-        decl_path = parent_path
-        if src_var is None and parent_context is not None:
-            src_var, resolved_field_path, resolved_decl_path, _resolved_display_path = parent_context.resolve_variable(
-                full_source
-            )
-            if src_var is not None:
-                source_field_path = resolved_field_path
-                decl_path = resolved_decl_path
+            # Resolve the actual. The immediate parent environment holds the scope's
+            # declarations, so it keeps the seam semantics when the actual is local.
+            # A frame's environment holds only its own declarations, so fall back to the
+            # scope chain, which finds an actual declared in an ancestor; the global index
+            # is the last resort for a reference the scope chain cannot resolve.
+            written_field_path = source_field_path
+            src_var = parent_env.get(source_base)
+            decl_path = parent_path
+            if src_var is None and parent_context is not None:
+                src_var, resolved_field_path, resolved_decl_path, _resolved_display_path = (
+                    parent_context.resolve_variable(full_source)
+                )
+                if src_var is not None:
+                    source_field_path = resolved_field_path
+                    decl_path = resolved_decl_path
 
-        if src_var is None:
-            src_var = self._lookup_global_variable(source_base)
+            if src_var is None:
+                src_var = self._lookup_global_variable(source_base)
 
         if src_var is None:
             return
@@ -707,13 +788,23 @@ class EffectFlowTracker:
 
         # External types: conservatively treat mapping as read+written
         if external_typename is not None:
+            external_key = (
+                self.source_effect_key_from_resolution(
+                    source_resolution,
+                    external=True,
+                    parent_context=parent_context,
+                )
+                if source_resolution is not None
+                else None
+            )
             self._propagate_external_mapping_usage(
                 src_var=src_var,
                 full_source=full_source,
                 source_field_path=source_field_path,
                 decl_path=decl_path,
                 parent_context=parent_context,
-                parent_env=parent_env,
+                resolved_source_key=external_key,
+                use_resolved_source_key=source_resolution is not None,
             )
             return
 

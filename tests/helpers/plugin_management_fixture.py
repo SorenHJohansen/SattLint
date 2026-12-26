@@ -30,6 +30,7 @@ def register_owned() -> None:
         description="Second analyzer from the fixture distribution.",
         category="style",
         scope="per-run",
+        slow=True,
         kinds=("managed.two",),
         kind_metadata={"managed.two": FindingKindMetadata("info", "Managed two")},
         settings_namespaces=("my-plugin", "second-plugin"),

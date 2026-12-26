@@ -605,6 +605,22 @@ def test_analyze_command_omits_the_run_id_file_without_a_path(tmp_path: Path) ->
     assert "--analyzer" not in command
 
 
+def test_prewarm_command_keeps_the_project_directory_off_sys_path(tmp_path: Path) -> None:
+    project_path = tmp_path / "project.slproj"
+    command = subprocess_analysis_module._prewarm_command(project_path=project_path)
+
+    assert command == [
+        sys.executable,
+        "-P",
+        "-m",
+        subprocess_analysis_module.ANALYZE_MODULE,
+        "prewarm",
+        "--project",
+        str(project_path),
+        "--quiet",
+    ]
+
+
 def test_read_run_id_file_handles_a_missing_path_and_unreadable_file(tmp_path: Path) -> None:
     assert subprocess_analysis_module._read_run_id_file(None) is None
     assert subprocess_analysis_module._read_run_id_file(tmp_path / "missing.id") is None

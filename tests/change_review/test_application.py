@@ -13,6 +13,7 @@ import pytest
 
 from sattlint.application import change_review as change_review_application
 from sattlint.application.change_review import (
+    ChangeReviewError,
     ChangeReviewNoTargetsError,
     ChangeReviewOutputError,
     format_change_review_summary,
@@ -22,6 +23,10 @@ from sattlint.config.types import ConfigDict
 from tests.helpers.change_review_support import build_cfg
 
 pytestmark = pytest.mark.unit
+
+
+def _no_source_problem(_cfg: ConfigDict, _target: str) -> str | None:
+    return None
 
 
 def test_run_change_review_returns_structured_per_target_detail(tmp_path: Path) -> None:
@@ -63,6 +68,7 @@ def test_the_extracted_formatter_matches_the_string_wrapper_for_a_failed_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg = build_cfg(tmp_path)
+    monkeypatch.setattr(change_review_application, "review_target_source_problem", _no_source_problem)
 
     def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> object:
         if target == "Bad":
@@ -81,6 +87,7 @@ def test_the_extracted_formatter_matches_the_string_wrapper_for_a_failed_target(
 
 def test_run_change_review_collects_every_target_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = build_cfg(tmp_path)
+    monkeypatch.setattr(change_review_application, "review_target_source_problem", _no_source_problem)
 
     def fake_run_review(_cfg: ConfigDict, target: str, *, output_dir: Path) -> NoReturn:
         raise ValueError(f"{target} is stale")
@@ -96,6 +103,33 @@ def test_run_change_review_collects_every_target_failure(tmp_path: Path, monkeyp
         ("Bad", "Bad is stale"),
         ("Worse", "Worse is stale"),
     ]
+
+
+def test_run_change_review_rejects_a_target_without_a_draft_s_source(tmp_path: Path) -> None:
+    cfg = build_cfg(tmp_path)
+    (Path(str(cfg["program_dir"])) / "Demo.s").unlink()
+    output_dir = tmp_path / "out"
+
+    with pytest.raises(ChangeReviewError, match="requires a draft \\.s source"):
+        run_change_review(cfg, ["Demo"], output_dir=output_dir)
+
+    assert not output_dir.exists()
+
+
+def test_run_change_review_keeps_valid_targets_when_another_has_no_draft_source(tmp_path: Path) -> None:
+    cfg = build_cfg(tmp_path)
+    (Path(str(cfg["program_dir"])) / "Ghost.x").write_text("official placeholder", encoding="utf-8")
+    cfg["analyzed_programs_and_libraries"] = ["Demo", "Ghost"]
+    output_dir = tmp_path / "out"
+
+    outcome = run_change_review(cfg, ["Demo", "Ghost"], output_dir=output_dir)
+
+    assert outcome.generated_targets == 1
+    assert outcome.generated[0].target == "Demo"
+    assert outcome.failed_targets == 1
+    assert outcome.failures[0].target == "Ghost"
+    assert "requires a draft .s source" in outcome.failures[0].message
+    assert output_dir.is_dir()
 
 
 def test_run_change_review_requires_a_target(tmp_path: Path) -> None:

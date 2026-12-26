@@ -12,13 +12,11 @@ from typing import Any, ClassVar, Protocol, cast
 
 from sattlint.parser_api import (
     BasePicture,
-    FrameModule,
     InteractObject,
     ModuleTypeDef,
-    ModuleTypeInstance,
     ParameterMapping,
     RecordGraph,
-    SingleModule,
+    ScalarDatatype,
     Variable,
 )
 
@@ -39,26 +37,35 @@ from ...reporting.variables_report import (
     VariablesReport,
     VariableTargetIssue,
 )
-from ...resolution import AmbiguousRecordInfo, ContextBuilder, ScopeContext, SemanticSession
+from ...resolution import AccessKind, AmbiguousRecordInfo, CanonicalPath, ContextBuilder, ScopeContext
 from ...utils.casefolding import identifier_key
 from ..framework import (
     AnalysisContext,
     AnalysisSharedArtifacts,
     AnalyzerLifecycleMixin,
-    VariableAnalysisArtifacts,
 )
 from ..shared._dedupe import get_or_register_index
 from ..shared._validators import ContractMappingValidator, MinMaxValidator, StringMappingValidator
+from ..shared.foundation import (
+    TypedefParameterUsageSnapshot,
+    TypedefUsageKey,
+    VariableAnalysisArtifacts,
+    build_variable_analysis_artifacts,
+)
 from ..shared.variable_utils import VariablesConstMixin
 from ._datatype_leaf_index import LeafPathIndex
 from ._usage_tracker import UsageTracker
 from ._variable_issue_collection import VariablesIssueCollectionMixin
 from ._variable_traversal import VariablesTraversalMixin
 from ._variable_traversal_objects import InteractObjectPlan
+from ._variable_traversal_plan import StmtPlan
 from ._variable_traversal_walk import _current_statement_text
 from ._variables_access import VariablesAccessMixin
 from ._variables_analyzer_facade import VariablesAnalyzerFacadeMixin
-from ._variables_contracts import TypedefUsageKey, VariablesContractsMixin
+from ._variables_contracts import (
+    VariablesContractsMixin,
+)
+from ._variables_dependency_usage import DependencyParameterFacts
 from ._variables_effect_flow import EffectFlowTracker
 from ._variables_execution import VariablesExecutionMixin
 from ._variables_mapping_refs import AliasLinks
@@ -88,71 +95,9 @@ __all__ = [
     "TraceRecorder",
     "VariablesAnalyzer",
     "analyze_variables",
-    "build_variable_analysis_artifacts",
     "filter_variable_report",
     "run",
 ]
-
-
-def _collect_module_vars_for_artifacts(module: object, any_var_index: dict[str, list[Variable]]) -> None:
-    if isinstance(module, SingleModule):
-        for variable in module.moduleparameters or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-        for variable in module.localvariables or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-        for child in module.submodules or []:
-            _collect_module_vars_for_artifacts(child, any_var_index)
-        return
-    if isinstance(module, FrameModule):
-        for child in module.submodules or []:
-            _collect_module_vars_for_artifacts(child, any_var_index)
-        return
-    if isinstance(module, ModuleTypeInstance):
-        return
-
-
-def build_variable_analysis_artifacts(
-    base_picture: BasePicture,
-    *,
-    graph: object | None = None,
-) -> VariableAnalysisArtifacts:
-    dependency_library_display_names: dict[str, str] = {}
-
-    root_origin_lib = getattr(base_picture, "origin_lib", None)
-    if root_origin_lib:
-        dependency_library_display_names[identifier_key(root_origin_lib)] = root_origin_lib
-
-    session = SemanticSession(base_picture, graph=graph)  # type: ignore[arg-type]
-
-    for moduletype in base_picture.moduletype_defs or []:
-        if moduletype.origin_lib:
-            dependency_library_display_names.setdefault(identifier_key(moduletype.origin_lib), moduletype.origin_lib)
-
-    for datatype in base_picture.datatype_defs or []:
-        origin_lib = getattr(datatype, "origin_lib", None)
-        if origin_lib:
-            dependency_library_display_names.setdefault(identifier_key(origin_lib), origin_lib)
-
-    root_parameters = base_picture.moduleparameters or []
-    root_locals = base_picture.localvariables or []
-    root_env = {identifier_key(variable.name): variable for variable in (*root_parameters, *root_locals)}
-    any_var_index: dict[str, list[Variable]] = {}
-    for variable in (*root_parameters, *root_locals):
-        any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-    for module in base_picture.submodules or []:
-        _collect_module_vars_for_artifacts(module, any_var_index)
-    for moduletype in base_picture.moduletype_defs or []:
-        for variable in moduletype.moduleparameters or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-        for variable in moduletype.localvariables or []:
-            any_var_index.setdefault(identifier_key(variable.name), []).append(variable)
-
-    return VariableAnalysisArtifacts(
-        record_graph=session.record_graph,
-        dependency_library_display_names=dict(dependency_library_display_names),
-        root_env=dict(root_env),
-        any_var_index={key: tuple(values) for key, values in any_var_index.items()},
-    )
 
 
 def _publish_shared_artifacts(
@@ -220,10 +165,14 @@ def analyze_variables(
         shared_artifacts=(analysis_context.shared_artifacts if analysis_context is not None else None),
         graphics_attachments=_analysis_graphics_attachments(analysis_context, base_picture),
         library_dependencies=(
-            getattr(analysis_context.graph, "library_dependencies", None) if analysis_context is not None else None
+            analysis_context.graph.view.library_dependencies()
+            if analysis_context is not None and analysis_context.graph is not None
+            else None
         ),
         source_dependencies=(
-            getattr(analysis_context.graph, "source_dependencies", None) if analysis_context is not None else None
+            analysis_context.graph.view.source_dependencies()
+            if analysis_context is not None and analysis_context.graph is not None
+            else None
         ),
         graph=(analysis_context.graph if analysis_context is not None else None),
         field_usage_only=field_usage_only,
@@ -417,6 +366,7 @@ class VariablesAnalyzer(
         self._current_stmt_text_cache: str | None = ""
         self._current_stmt_obj: object = None
         self._interned_interact_object_plans: dict[int, tuple[InteractObject, InteractObjectPlan]] = {}
+        self._traversal_plan_cache: dict[int, tuple[object, StmtPlan]] = {}
         selected_kinds = getattr(self, "_selected_issue_kinds", None)
         self._secure_candidate_facts: SecureCandidateFacts | None = (
             SecureCandidateFacts() if selected_kinds is None or IssueKind.SECURE_CANDIDATE in selected_kinds else None
@@ -438,6 +388,8 @@ class VariablesAnalyzer(
         self.param_non_ui_reads_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self.param_writes_by_typedef: dict[TypedefUsageKey, set[str]] = {}
         self._alias_links: AliasLinks = AliasLinks()
+        self._alias_link_emission_cache: set[tuple[int, int, str]] = set()
+        self._ordered_alias_link_cache: tuple[tuple[Variable, Variable, str], ...] | None = None
         self._effect_flow_edges: dict[tuple[str, ...], set[tuple[str, ...]]] = defaultdict(set)
         self._effect_flow_display_names: dict[tuple[str, ...], str] = {}
         self._external_effect_sinks: set[tuple[str, ...]] = set()
@@ -460,6 +412,19 @@ class VariablesAnalyzer(
         self._root_env = dict(variable_artifacts.root_env)
         self._any_var_index = {key: list(values) for key, values in variable_artifacts.any_var_index.items()}
         self._analyzing_typedefs: set[TypedefUsageKey] = set()
+        self._analyzed_dependency_typedefs: set[TypedefUsageKey] = set()
+        self._dependency_parameter_facts: dict[TypedefUsageKey, dict[str, DependencyParameterFacts]] = {}
+        self._dependency_declaration_contexts: dict[TypedefUsageKey, ScopeContext] = {}
+        self._typedef_parameter_usage_state: dict[TypedefUsageKey, tuple[TypedefParameterUsageSnapshot, ...]] = {}
+        self._secure_dependency_contexts: dict[TypedefUsageKey, ScopeContext] = {}
+        self._secure_only_dependency_depth: int = 0
+        self._walking_dependency_body_depth: int = 0
+        self._dependency_application_seen: set[tuple[int, str, AccessKind, bool]] = set()
+        self._mapping_datatype_cache: dict[tuple[str, str, str], ScalarDatatype | str | None] = {}
+        self._field_datatype_cache: dict[tuple[str, str, str], ScalarDatatype | str | None] = {}
+        self._canonical_path_cache: dict[tuple[int, tuple[str, ...], str], CanonicalPath] = {}
+        self._dependency_mapping_application_seen: set[tuple[int, int, str, str]] = set()
+        self._typedef_issue_scan_usage_already_recorded: bool = False
         self.moduletype_resolution_cache: dict[tuple[str, str, str], ModuleTypeDef | None] = {}
         self.datatype_leaf_index_cache: dict[tuple[str, str], tuple[RecordGraph, LeafPathIndex]] = {}
 

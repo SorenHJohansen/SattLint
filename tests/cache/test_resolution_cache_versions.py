@@ -21,7 +21,7 @@ _RESOLUTION_ROOT = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "r
 
 #: Bump ``CACHE_FOUNDATION_VERSION`` and replace this digest with the one the
 #: failure reports when the resolution modules change.
-RESOLUTION_DIGEST = "4b8ac673eae95403b482e7f1af0891fb58a11f6149e4b43b7848fc4401972240"
+RESOLUTION_DIGEST = "e3ae47bf07060ef7df9ec60cee2abcdd32e7b53110413cab5b0fc36d1ae69374"
 
 
 def resolution_digest(root: Path) -> str:
@@ -36,7 +36,7 @@ def resolution_digest(root: Path) -> str:
 
 
 def test_a_resolution_change_requires_a_foundation_version_bump() -> None:
-    assert cache_module.CACHE_FOUNDATION_VERSION == 12, (
+    assert cache_module.CACHE_FOUNDATION_VERSION == 19, (
         "The resolution foundation version moved; re-pin RESOLUTION_DIGEST for the new generation."
     )
     assert resolution_digest(_RESOLUTION_ROOT) == RESOLUTION_DIGEST, (

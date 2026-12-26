@@ -221,8 +221,10 @@ Lists every analyzer a run can select. The `key` value is the exact value for
 Options: `--format {json,text}`, `--output`, `--quiet`.
 
 The text listing shows each analyzer's key, category, default finding severity,
-and display name. JSON output adds the description. The same catalog drives the
-CLI and the interactive Analyze view.
+display name, and a `(slow)` marker on slow analyzers. JSON output adds the
+description and a `slow` boolean. The same catalog drives the CLI and the
+interactive Analyze view. The slow marker is advisory and never changes which
+analyzers a run selects.
 
 ```bash
 sattlint analyzers list
@@ -243,7 +245,7 @@ Runs the selected analyzers against the project targets.
 | `--baseline PATH` | Compare the filtered findings with a checked-in baseline and fail only on new or more severe ones. |
 | `--no-cache` | Ignore stored analyzer reports for this run. The parsed project graph is still reused. |
 | `--no-save` | Do not store the run in run history. |
-| `--refresh-ast` | Load each target through the parser instead of reporting a cached target without loading its project. |
+| `--refresh-ast` | Load each target through the parser instead of reporting a cached target without loading its project. The parser still validates its per-file AST cache against the source bytes. |
 | `--progress` | Emit machine-readable progress records on stderr while the run is in progress. |
 | `--diagnostics {full,summary,none}` | Detail of the human-readable report on stderr; default `full`. |
 | `--run-id-file PATH` | Write the saved run ID to `PATH` after the run is stored. |
@@ -259,6 +261,8 @@ Selection rules:
   selectable analyzer.
 - Analyzer keys are case-insensitive.
 - Selection is exact. Nothing is added, removed, reordered, or replaced.
+- Slow analyzer markers are informational and never filter or change the
+  selection.
 - Targets are matched case-insensitively against configured target names.
 - A run whose selected analyzers are all per-run does not load targets, so it
   can run in a project with no configured targets. A selection that includes a
@@ -273,8 +277,9 @@ Selection rules:
 - An empty filter value is a usage error.
 
 Analyzers run in the parent process, one at a time, in the run's declared order.
-The `variables` and `datatype-fields` pair stays adjacent and in that order, so
-the second pass reuses the work the first one published.
+The `variables`, `datatype-fields`, and `same-cycle` group stays adjacent in
+producer order with `variables` first, so the later passes reuse the work the
+first one published.
 
 Severity thresholds:
 

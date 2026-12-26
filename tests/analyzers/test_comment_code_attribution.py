@@ -134,6 +134,14 @@ def test_sfc_steps_inside_alternative_parallel_and_subsequence_are_attributed() 
     assert hits["Count = Count + 3;"] == (None, "SfcFlow", "Inside")
 
 
+def test_sfc_steps_inside_subtransition_are_attributed() -> None:
+    report = _report("TransitionSub.s")
+
+    hits = _hits_by_preview(report)
+
+    assert hits["Counter = Counter + 1;"] == (None, "MainSequence", "InnerStep")
+
+
 def test_comment_on_the_boundary_between_equations_belongs_to_the_preceding_equation() -> None:
     report = _report("EquationBoundary.s")
 

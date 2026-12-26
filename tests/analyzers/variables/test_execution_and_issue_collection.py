@@ -22,6 +22,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import NotOp
 
+from sattlint.analyzers.shared.foundation import TypedefUsageKey
 from sattlint.analyzers.variables import (
     IssueKind,
     VariablesAnalyzer,
@@ -32,7 +33,7 @@ from sattlint.analyzers.variables import (
 from sattlint.analyzers.variables import (
     _variables_execution as variables_execution_module,
 )
-from sattlint.analyzers.variables._variables_contracts import TypedefUsageKey
+from sattlint.parser_api import RecordGraph
 from sattlint.reporting.variables_report import (
     FieldPathVariableIssue,
     UnusedDatatypeFieldIssue,
@@ -40,7 +41,7 @@ from sattlint.reporting.variables_report import (
     VariableIssue,
     VariableTargetIssue,
 )
-from sattlint.resolution import ScopeContext
+from sattlint.resolution import ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import (
     UsageStub as _UsageStub,
@@ -69,6 +70,19 @@ def _false_flag(*args: object, **kwargs: object) -> bool:
 
 def _true_flag(*args: object, **kwargs: object) -> bool:
     return True
+
+
+def _root_context(*variables: Variable, header: str = "Root") -> ScopeContext:
+    base_picture = BasePicture(
+        header=_hdr(header),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=list(variables),
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    return ContextBuilder(base_picture).build_for_basepicture()
 
 
 def _typedef_analysis_helper(
@@ -100,6 +114,7 @@ def _typedef_analysis_helper(
 
     return SimpleNamespace(
         _analyzing_typedefs={TypedefUsageKey("", identifier_key("ChildType"))},
+        _typedef_parameter_usage_state={},
         _contexts_by_module_path={},
         _append_issue=_record_collision,
         _get_usage=_usage_for,
@@ -133,21 +148,31 @@ def _single_module_helper(usage_by_id: dict[int, _UsageStub]) -> Any:
 
 def test_walk_tail_not_expression_marks_operand_variable_reads() -> None:
     parameter = Variable(name="EnableVar", datatype=ScalarDatatype.BOOLEAN)
+    graph = SingleModule(
+        header=_hdr("Graph"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[parameter],
+        submodules=[],
+        modulecode=None,
+        parametermappings=[],
+    )
     bp = BasePicture(
         header=_hdr("BasePicture"),
         datatype_defs=[],
         moduletype_defs=[],
         localvariables=[],
-        submodules=[],
+        submodules=[graph],
         modulecode=None,
         moduledef=None,
     )
     analyzer = VariablesAnalyzer(bp)
-    context = ScopeContext(
-        env={identifier_key("EnableVar"): parameter},
-        param_mappings={},
-        module_path=["BasePicture", "Graph"],
-        display_module_path=["BasePicture<BP>", "Graph<GO>"],
+    builder = ContextBuilder(bp)
+    context = builder.build_for_single(
+        graph,
+        builder.build_for_basepicture(),
+        ["BasePicture", "Graph"],
+        ["BasePicture<BP>", "Graph<GO>"],
     )
 
     analyzer._walk_tail(NotOp(operand=_varref("EnableVar")), context, context.module_path, is_ui_read=True)
@@ -195,18 +220,13 @@ def test_walk_tail_accepts_a_bare_string_tail() -> None:
         header=_hdr("BasePicture"),
         datatype_defs=[],
         moduletype_defs=[],
-        localvariables=[],
+        localvariables=[parameter],
         submodules=[],
         modulecode=None,
         moduledef=None,
     )
     analyzer = VariablesAnalyzer(bp)
-    context = ScopeContext(
-        env={identifier_key("EnableVar"): parameter},
-        param_mappings={},
-        module_path=["BasePicture"],
-        display_module_path=["BasePicture<BP>"],
-    )
+    context = ContextBuilder(bp).build_for_basepicture()
 
     analyzer._walk_tail("On", context, context.module_path)
     analyzer._walk_output_tail("On", context, context.module_path)
@@ -302,6 +322,17 @@ def test_variables_execution_typedef_analysis_skips_recursive_typedefs() -> None
         checked_targets=checked_targets,
         collision_issues=collision_issues,
     )
+    helper.context_builder = ContextBuilder(
+        BasePicture(
+            header=_hdr("Root"),
+            datatype_defs=[],
+            moduletype_defs=[moduletype],
+            localvariables=[],
+            submodules=[],
+            modulecode=None,
+            moduledef=None,
+        )
+    )
 
     variables_execution_module._analyze_typedef(helper, moduletype, ["Root", "TypeDef:ChildType", "Nested"])
     assert collision_issues == []
@@ -362,14 +393,7 @@ def test_variables_execution_external_typenames_and_single_module_contexts() -> 
         modulecode=None,
         parametermappings=[],
     )
-    context = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-        current_library=None,
-        parent_context=None,
-    )
+    context = _root_context()
     simple_helper = _single_module_helper(usage_by_id)
     used_reads, used_ui_reads, used_non_ui_reads, used_writes = (
         variables_execution_module._analyze_single_module_with_context(
@@ -563,17 +587,6 @@ def test_variable_issue_collection_datatype_field_helper_covers_remaining_branch
     def _not_external(origin: str, origin_lib: str | None = None) -> bool:
         return origin != "external.s"
 
-    def _leaf_paths(name: str, library: str | None = None, policy: object = None) -> list[tuple[str, ...]]:
-        return {
-            "EmptyPayload": [],
-            "LibraryPayload": [("FieldA",)],
-            "PayloadNoAccess": [("FieldA",)],
-            "PayloadPartial": [("Used",), ("Unused",)],
-        }.get(name, [])
-
-    def _missing_record(name: str, library: str | None = None) -> None:
-        return None
-
     helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
@@ -600,10 +613,14 @@ def test_variable_issue_collection_datatype_field_helper_covers_remaining_branch
         limit_to_module_path=None,
         _selected_issue_kinds=None,
         _is_from_root_origin=_not_external,
-        type_graph=SimpleNamespace(
-            iter_leaf_field_paths=_leaf_paths,
-            expand_leaf_paths=_leaf_paths,
-            record=_missing_record,
+        record_graph=RecordGraph.from_datatypes(
+            [
+                external_datatype,
+                empty_datatype,
+                library_datatype,
+                no_access_datatype,
+                partial_datatype,
+            ]
         ),
         _warn_ambiguous_record=_ignore_call,
         _analyzed_target_is_library=True,
@@ -642,21 +659,31 @@ def test_field_usage_asymmetry_detects_sibling_miswire_and_treats_whole_record_r
     def _root_origin(origin: str, origin_lib: str | None = None) -> bool:
         return True
 
-    def _missing_field(record_type: object, field_name: str, library: str | None = None) -> None:
-        return None
-
-    def _missing_record(record_type: object, library: str | None = None) -> None:
-        return None
-
-    def _payload_leaf_paths(name: str, library: str | None = None, policy: object = None) -> list[tuple[str, ...]]:
-        return (
-            [
-                ("OutletProd_Def", "Std"),
-                ("OutletProd_X_Def", "Std"),
-            ]
-            if name == "Payload"
-            else []
-        )
+    record_graph = RecordGraph.from_datatypes(
+        [
+            DataType(
+                name="Payload",
+                description=None,
+                datecode=None,
+                var_list=[
+                    Variable(name="OutletProd_Def", datatype="OutletProdDefPayload"),
+                    Variable(name="OutletProd_X_Def", datatype="OutletProdXDefPayload"),
+                ],
+            ),
+            DataType(
+                name="OutletProdDefPayload",
+                description=None,
+                datecode=None,
+                var_list=[Variable(name="Std", datatype=ScalarDatatype.INTEGER)],
+            ),
+            DataType(
+                name="OutletProdXDefPayload",
+                description=None,
+                datecode=None,
+                var_list=[Variable(name="Std", datatype=ScalarDatatype.INTEGER)],
+            ),
+        ]
+    )
 
     helper = _ns(
         bp=BasePicture(
@@ -675,12 +702,7 @@ def test_field_usage_asymmetry_detects_sibling_miswire_and_treats_whole_record_r
         get_usage=_asymmetry_usage,
         is_from_root_origin=_root_origin,
         limit_to_module_path=None,
-        type_graph=SimpleNamespace(
-            field=_missing_field,
-            record=_missing_record,
-            iter_leaf_field_paths=_payload_leaf_paths,
-            expand_leaf_paths=_payload_leaf_paths,
-        ),
+        record_graph=record_graph,
         _warn_ambiguous_record=_ignore_call,
         contexts_by_module_path={},
     )
@@ -1027,18 +1049,32 @@ def _nested_scope_state() -> SimpleNamespace:
             accessed_prefixes=set(),
         )
     }
-    type_records = {
-        "OuterPayload": SimpleNamespace(
-            fields_by_key={identifier_key("Inner"): SimpleNamespace(datatype="InnerPayload")}, library=None
-        ),
-        "MissingFieldPayload": SimpleNamespace(fields_by_key={}, library=None),
-        "DetachedPayload": SimpleNamespace(
-            fields_by_key={identifier_key("Inner"): SimpleNamespace(datatype="DetachedInner")}, library=None
-        ),
-        "WholePayload": SimpleNamespace(
-            fields_by_key={identifier_key("Inner"): SimpleNamespace(datatype="InnerPayload")}, library=None
-        ),
-    }
+    outer_payload = DataType(
+        name="OuterPayload",
+        description=None,
+        datecode=None,
+        var_list=[Variable(name="Inner", datatype="InnerPayload")],
+    )
+    missing_field_payload = DataType(name="MissingFieldPayload", description=None, datecode=None, var_list=[])
+    detached_payload = DataType(
+        name="DetachedPayload",
+        description=None,
+        datecode=None,
+        var_list=[Variable(name="Inner", datatype="DetachedInner")],
+    )
+    inner_payload = DataType(
+        name="InnerPayload",
+        description=None,
+        datecode=None,
+        var_list=[Variable(name="Leaf", datatype=ScalarDatatype.INTEGER)],
+    )
+    detached_inner = DataType(name="DetachedInner", description=None, datecode=None, var_list=[])
+    whole_payload = DataType(
+        name="WholePayload",
+        description=None,
+        datecode=None,
+        var_list=[Variable(name="Inner", datatype="InnerPayload")],
+    )
     issues: list[VariableIssue] = []
 
     def _record_issue(issue: VariableIssue) -> None:
@@ -1046,12 +1082,6 @@ def _nested_scope_state() -> SimpleNamespace:
 
     def _root_origin(*args: object, **kwargs: object) -> bool:
         return True
-
-    def _record_lookup(name: str, library: str | None = None) -> object | None:
-        return type_records.get(name)
-
-    def _whole_leaf_paths(name: str, library: str | None = None, policy: object = None) -> list[tuple[str, ...]]:
-        return {"WholePayload": [("Inner", "Leaf")]}.get(name, [])
 
     def _helper_usage(variable: Variable) -> _UsageStub:
         return {
@@ -1061,14 +1091,7 @@ def _nested_scope_state() -> SimpleNamespace:
     helper = _ns(
         bp=BasePicture(
             header=_hdr("Root"),
-            datatype_defs=[
-                DataType(
-                    name="WholePayload",
-                    description=None,
-                    datecode=None,
-                    var_list=[Variable(name="Inner", datatype="InnerPayload")],
-                )
-            ],
+            datatype_defs=[whole_payload],
             moduletype_defs=[],
             localvariables=[],
             submodules=[
@@ -1101,10 +1124,15 @@ def _nested_scope_state() -> SimpleNamespace:
         _selected_issue_kinds=None,
         contexts_by_module_path={},
         is_from_root_origin=_root_origin,
-        type_graph=SimpleNamespace(
-            record=_record_lookup,
-            iter_leaf_field_paths=_whole_leaf_paths,
-            expand_leaf_paths=_whole_leaf_paths,
+        record_graph=RecordGraph.from_datatypes(
+            [
+                outer_payload,
+                missing_field_payload,
+                detached_payload,
+                inner_payload,
+                detached_inner,
+                whole_payload,
+            ]
         ),
         _warn_ambiguous_record=_ignore_call,
         get_usage=_helper_usage,

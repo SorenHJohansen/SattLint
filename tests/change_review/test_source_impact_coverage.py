@@ -36,6 +36,7 @@ from sattlint.change_review.source import SourceTextProvider, source_key
 from sattlint.config.types import ConfigDict
 from sattlint.core.syntax import CodeMode
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.models.project_view import ProjectView
 from sattlint.parser_api import BasePicture
 from sattlint.project import loading as project_loading
 from tests.helpers.change_review_support import (
@@ -44,6 +45,7 @@ from tests.helpers.change_review_support import (
     build_cfg,
     load_pair,
 )
+from tests.helpers.parser_project_graph import blank_picture, project_graph_from_pictures
 
 pytestmark = pytest.mark.unit
 
@@ -392,8 +394,7 @@ def test_a_failed_atomic_replace_removes_the_temp_file(
 def test_resolve_entry_path_uses_the_graph_source_path(tmp_path: Path) -> None:
     cfg = build_cfg(tmp_path)
     source_path = Path(str(cfg["program_dir"])) / "Demo.x"
-    graph = ProjectGraph()
-    graph.record_root_origin("Demo", source_path=source_path)
+    graph = project_graph_from_pictures({"Demo": blank_picture("Demo")}, source_paths={"Demo": source_path})
 
     assert _resolve_entry_path(cfg, graph, "Demo", CodeMode.OFFICIAL) == source_path
 
@@ -411,8 +412,11 @@ def test_resolve_entry_path_falls_back_to_the_program_directory(
 
 def test_resolve_entry_path_falls_back_when_the_origin_has_no_source_path(tmp_path: Path) -> None:
     cfg = build_cfg(tmp_path)
-    graph = ProjectGraph()
-    graph.record_root_origin("Demo", library_name="DemoLib")
+    graph = project_graph_from_pictures(
+        {"Demo": blank_picture("Demo")},
+        source_paths={"Demo": None},
+        libraries={"Demo": "DemoLib"},
+    )
 
     assert _resolve_entry_path(cfg, graph, "Demo", CodeMode.DRAFT) == Path(str(cfg["program_dir"])) / "Demo.s"
 
@@ -430,9 +434,15 @@ def test_a_missing_graph_source_file_stays_listed_but_adds_no_size(
     real_loader = project_loading.load_program_ast
     missing = (tmp_path / "ghost-missing-one.s", tmp_path / "ghost-missing-two.s")
 
+    original_source_files = ProjectView.source_files
+
     def _fake_loader(config: ConfigDict, program_name: str) -> tuple[BasePicture, ProjectGraph]:
         root_bp, graph = real_loader(config, program_name)
-        graph.source_files.update(missing)
+
+        def _source_files(self: ProjectView) -> set[Path]:
+            return set(original_source_files(self)) | set(missing)
+
+        monkeypatch.setattr(ProjectView, "source_files", _source_files)
         return root_bp, graph
 
     monkeypatch.setattr(loader_module.project_loading, "load_program_ast", _fake_loader)
@@ -458,9 +468,15 @@ def test_a_source_file_that_cannot_be_measured_is_skipped(tmp_path: Path, monkey
             raise OSError("stat refused")
         return real_stat(self, follow_symlinks=follow_symlinks)
 
+    original_source_files = ProjectView.source_files
+
     def _fake_loader(config: ConfigDict, program_name: str) -> tuple[BasePicture, ProjectGraph]:
         root_bp, graph = real_loader(config, program_name)
-        graph.source_files.add(ghost)
+
+        def _source_files(self: ProjectView) -> set[Path]:
+            return set(original_source_files(self)) | {ghost}
+
+        monkeypatch.setattr(ProjectView, "source_files", _source_files)
         monkeypatch.setattr(Path, "stat", _guarded_stat)
         return root_bp, graph
 

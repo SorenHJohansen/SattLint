@@ -21,6 +21,7 @@ from textual.widgets import Button, Footer, ListView
 
 from ..analyzers.framework import AnalyzerSpec
 from ..application.interaction import MenuInteraction
+from ..application.prewarm_session import PrewarmCoordinator
 from ..application.update_check import UpdateStatus, check_for_update, update_checks_disabled
 from ..config.types import ConfigDict
 from ..project import SattLintProjectFile
@@ -159,12 +160,19 @@ class SattLintTextualAppImpl(
         quit_app_error: type[BaseException],
         analysis_handlers: dict[str, Callable[..., object]] | None = None,
         get_enabled_analyzers_fn: Callable[[], Sequence[AnalyzerSpec]] | None = None,
-        ensure_ast_cache_fn: Callable[..., bool] | None = None,
+        refresh_ast_cache_fn: Callable[..., bool] | None = None,
+        probe_report_cache_fn: Callable[..., bool] | None = None,
+        prewarm_report_cache_fn: Callable[..., bool] | None = None,
     ) -> None:
         super().__init__()
         self._analysis_handlers = analysis_handlers or {}
         self._get_enabled_analyzers_fn = get_enabled_analyzers_fn
-        self._ensure_ast_cache_fn = ensure_ast_cache_fn
+        self._refresh_ast_cache_fn = refresh_ast_cache_fn
+        self._probe_report_cache_fn = probe_report_cache_fn
+        self._prewarm_report_cache_fn = prewarm_report_cache_fn
+        self._prewarm_coordinator = PrewarmCoordinator()
+        self._project_generation = self._prewarm_coordinator.generation
+        self._action_run_id = 0
         self._cfg = cfg
         self._app_only_cfg: ConfigDict = cfg.copy()
         self._summarize_targets_fn = summarize_targets_fn
@@ -199,7 +207,6 @@ class SattLintTextualAppImpl(
         self._status_message = ""
         self._status_message_level = "info"
         self._analyzer_save_failed = False
-        self._ast_refresh_pending = False
         self._analyze_focused_entry_id: str | None = None
         self._analyze_selected_entry_ids: set[str] = set()
         self._suppress_analyze_events = False
@@ -346,6 +353,11 @@ class SattLintTextualAppImpl(
                                 yield Button(
                                     "Show advanced",
                                     id="setup-toggle-advanced",
+                                    classes="raised-button setup-row-button",
+                                )
+                                yield Button(
+                                    "Refresh AST cache",
+                                    id="setup-refresh-ast-cache",
                                     classes="raised-button setup-row-button",
                                 )
                             with Vertical(id="setup-settings-col"):
@@ -633,10 +645,13 @@ def run_textual_shell(
     analysis_handlers: dict[str, Callable[..., object]] | None = None,
     get_enabled_analyzers_fn: Callable[[], Sequence[AnalyzerSpec]] | None = None,
     has_analyzed_targets_fn: Callable[[ConfigDict], bool] | None = None,
-    ensure_ast_cache_fn: Callable[..., bool] | None = None,
+    refresh_ast_cache_fn: Callable[..., bool] | None = None,
+    probe_report_cache_fn: Callable[..., bool] | None = None,
+    prewarm_report_cache_fn: Callable[..., bool] | None = None,
     set_textual_menu_interaction_fn: Callable[[MenuInteraction | None], None] | None = None,
     clear_textual_menu_interaction_fn: Callable[[], None] | None = None,
 ) -> None:
+    from ..application import prewarm as prewarm_application  # noqa: PLC0415
     from ..plugins.state import configure_registry_disabled_plugins  # noqa: PLC0415
 
     configure_registry_disabled_plugins()
@@ -645,7 +660,15 @@ def run_textual_shell(
         summarize_targets_fn=summarize_targets_fn,
         analysis_handlers=analysis_handlers,
         get_enabled_analyzers_fn=get_enabled_analyzers_fn,
-        ensure_ast_cache_fn=ensure_ast_cache_fn,
+        refresh_ast_cache_fn=refresh_ast_cache_fn,
+        probe_report_cache_fn=(
+            prewarm_application.report_cache_needs_prewarm if probe_report_cache_fn is None else probe_report_cache_fn
+        ),
+        prewarm_report_cache_fn=(
+            prewarm_application.prewarm_project_reports_in_subprocess
+            if prewarm_report_cache_fn is None
+            else prewarm_report_cache_fn
+        ),
         get_help_text_fn=get_help_text_fn,
         save_config_fn=save_config_fn,
         config_path=config_path,

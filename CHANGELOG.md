@@ -10,6 +10,24 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- Analyzer metadata now carries an advisory slow marker for analyzers with a
+  noticeably longer measured runtime. No built-in analyzer is currently marked
+  slow; the workspace-wide checks were evaluated individually and measured times
+  do not warrant the marker. The marker appears in `sattlint analyzers list`
+  text and JSON output, plugin inventory and verification state, and the
+  Analyze list and detail views without changing analyzer selection or report
+  cache keys. Plugins can set `slow=True` when registering an analyzer.
+- Opening a project with debug logging prints one parser cache diagnostics line
+  in the Run log with cache enablement, disabled reason, identity digest and
+  match flag, cache version, entry count, and parser hit, miss, and save
+  counters, without loading the project.
+- Profiling diagnostics now include typed manifest and scan counters, parser
+  cache hits and misses, AST decode and freeze durations, and stage timings for
+  `sattlint inspect` and `sattlint review`.
+- The synthetic parser-backed equivalence harness compares analyzer findings
+  and parser index facts, and the benchmark harness adds opt-in scenarios for
+  many-instance fan-out, filtered inspect commands, references-off semantic
+  queries, Change Review, and parser cache load cost.
 - Analyzer plugins are discovered from the `sattlint.analyzers` entry point
   group and join the built-in analyzer registry, catalogue, execution loop,
   report cache, finding model, and shared analysis artifacts. Plugin analyzers
@@ -26,6 +44,143 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Interactive project open now moves target scanning, run-history loading,
+  report probing, and stale-report prewarming off the UI thread. Prewarm runs
+  in a short-lived child process, persists report-cache entries only, writes no
+  run history, formats no reports, and skips per-run analyzers such as ICF. A
+  published project generation token invalidates prewarm on project,
+  configuration, or plugin changes, and cache-writing actions serialize through
+  one single-flight writer so starting analysis or a manual refresh cancels and
+  waits for any active prewarm first. Successful configuration saves reschedule
+  a report-cache probe after target add or removal, source-root or mode changes,
+  analyzer selection saves, and project or app analysis setting changes; a
+  completed manual parser AST cache refresh also probes again. Failed saves and
+  plugin changes that require restart do not start new prewarm work.
+- Change Review now checks every selected target with parser planning before it
+  creates an output directory or loads a version. A target must resolve to its
+  own draft `.s` source; a `.s` file belonging only to another target or
+  dependency does not qualify. A selection with no reviewable target reports
+  the per-target reasons without creating artifacts, while a mixed selection
+  reviews the valid targets and reports failures for the rest. Official `.x`
+  sources are never compared with a draft fallback `.x` source.
+- Change Review source preflight now caches each target's draft-source plan in a
+  bounded process-local cache keyed by target, parser version, and configured
+  root identities and presence. The cached decision is reused only while a
+  manifest of the planning roots, resolved artifact, dependency sidecar, and
+  graphics and distribution companions still matches disk, so adding, removing,
+  or changing a tracked file or companion re-plans before a target is accepted
+  or rejected. Planning roots are captured before planning and checked after
+  planning, so a source change during planning prevents caching a stale result.
+  Declaration lookup no longer forces the project-wide reference index while
+  still mapping builtin record-field references, and each version load releases
+  unreachable parser project objects before the next version loads.
+- Change Review now audits and removes repeated projection work before caching:
+  instance projection uses declaration-prefix and descendant indexes, module
+  type lookup is indexed, definition source maps slice only relevant keys
+  through a producer index, and semantic diff reuses one definition index and
+  canonical module map. A bounded process-local review cache keyed by mode,
+  validation policy, target, parser version, project roots, and source manifest
+  validates manifest stats before reuse, keeps review validation isolated from
+  analysis validation, and no longer reuses an official projection as a draft
+  snapshot. Review loading was audited and
+  repeated projection work was replaced with indexed lookups, including
+  removing parser module snapshot fingerprinting from review loads. Review
+  cache reuse checks configured root presence and verifies source digests when
+  manifest stats cannot prove writes, and impact site collection preserves
+  both versions' block models. Review artifact and serialization stage timings
+  are recorded once, and cold and warm review benchmarks report per-run sampled
+  peak RSS, work counts, stage timings, and parity-gated budgets.
+
+- Variable analysis now scans non-consumer dependency sequence types only for
+  secure-candidate facts, caches member paths, parameter usage, effect keys,
+  and canonical access paths per run, and resolves each mapping source and
+  function-call status signature once. Inspect queries pass limits into the
+  parser index and reuse cached module-type definitions, while analyzer status
+  updates skip formatting when the sink is disabled. Analyzer report cache
+  versions and the resolution foundation pin are refreshed.
+- Opening a project in the interactive shell renders immediately and no longer
+  shows a blocking parser AST refresh modal or loads every target before the
+  shell is interactive. The shell probes selected analyzer reports off the UI
+  thread: a warm valid report cache skips loading the parser project, missing
+  or stale reports trigger a non-blocking background prewarm action with status
+  and Run log progress, and the explicit **Refresh AST cache** action in
+  Configuration Settings loads targets through the parser. The headless
+  `--refresh-ast` switch keeps its behavior.
+- Startup cache diagnostics delegate to the parser's read-only cache status API
+  and report whether the parser cache is enabled, the disabled reason, identity
+  digest and match flag, cache version, and entry count, together with parser
+  AST hit, miss, and save counts, lookup activity, and manifest or report probe
+  counts. Reading them never creates a directory, writes an identity marker,
+  prunes or touches an entry, or opens a writable cache handle.
+- Missing cache directories and ancestors created for the SattLint cache are
+  owner-only, so a group-writable process umask no longer makes the parser
+  disable its AST cache across restarts.
+- Project loading now shares one parser load session and its lookup, sidecar,
+  companion, and AST cache handles across a target run, reverse-consumer batch,
+  read-only inspect load, and cache refresh. Root inventories, discovery plans,
+  and the sidecar declaration cache replace SattLint directory scans, filtered
+  target lookups, and companion scans in preflight, reverse-consumer discovery,
+  target previews, and manifest construction. SattLint keeps byte limits, skip
+  targets, reverse-consumer policy, warning wording, ICF inputs, graphics asset
+  probe paths, and configured root entries.
+- Manifest construction reuses parser source proofs for source artifacts and
+  validates in stat and hash passes. A bounded POSIX file digest memo reuses a
+  digest only while the status-change proof holds, while Windows keeps full
+  hashing. The loaded manifest snapshot seeds each target run so completeness,
+  presentation, and analyzer reports share one proof and a save is refused when
+  the files moved after the load.
+- Analysis report payloads store a compact manifest digest instead of a second
+  copy of the manifest, while signed manifests are minified JSON with sorted
+  keys. Report batch loads preflight manifest and payload availability before
+  validation and group entries sharing one manifest identity. The report cache
+  version and generation pin are bumped.
+- Reverse-consumer discovery caches parsed dependency names and discovery
+  results with metadata validation, reuses the parser session sidecar cache,
+  and avoids duplicate reads of unreadable sidecars. Inspect read-only loads use
+  the parser no-companion and no-validation options and answer definitions and
+  calls through the parser query indexes with matching filters, limits, and
+  ordering.
+- Report-cache metadata is attached only after discovery planning and manifest
+  capture succeed, so failed planning or an unreadable manifest input yields no
+  report-cache proof. Session reuse compares the cache directory symmetrically,
+  temporary sessions close on every failure path, inspect loads disable live
+  status, report payload validation refuses malformed or non-ASCII keys and
+  digests, and sidecar evidence is verified against its snapshot revision.
+- Selectable analyzer specifications are cached by plugin registry generation,
+  and the saved configuration listing reuses one directory scan until the
+  configuration directory changes.
+- Headless analysis runs without streaming progress now load all configured
+  targets and their reverse consumers in one shared parser batch, preserving
+  per-target findings, failures, skipped targets, cache metadata, and
+  completeness records. Interactive and streaming progress paths keep
+  per-target loading.
+- Library contract identity checks and alarm integrity now read configured
+  parameter values through the parser's concrete instance scopes and parameter
+  bindings in targeted scoped expansions per analyzer run instead of expanding
+  the whole unit's storage. Scoped views stay cached on the parser project
+  index, avoiding repeated contract queries while preserving parser-owned
+  resolution. Because a targeted scope has its own expansion budget, deep
+  contracts on units where the full expansion exceeded its budget can now
+  resolve their mappings or defaults instead of appearing missing, so findings
+  may appear where they were previously skipped. Their analyzer report cache
+  version markers are refreshed.
+- Collapsed the remaining `ProjectGraph` mirror: the parser `SattLineProject`
+  and `ProjectIndex` are now the primary loaded model, and `ProjectGraph` keeps
+  only SattLint analysis state (graphics attachments, diagnostics, failures,
+  timings, cache provenance, and instrumentation). Mirrored program registries,
+  definition and dependency maps, the merged picture builder, program-by-program
+  translation, and `ProjectGraph` pickling and legacy layout state are removed;
+  `ProjectView` derives parser-owned views on demand. Analyzer and resolution
+  cache versions are refreshed for the change.
+- Analysis, inspect, and warm-cache performance are restored after the parser
+  adoption: analyzers share parser sessions and dependency facts, inspect
+  filters records before materialization, and project startup leaves parser AST
+  validation to the loads that need files.
+- Dependency mapping replay keeps each concrete instance's overrides separate,
+  so mapped field usage is attributed to the correct actual. Analyzer report
+  cache version markers are refreshed for that change.
+- The benchmark suite always runs a structural fixture with 600 module types and
+  600 records, including inspect and startup gates with hard RSS and wall limits.
 - Upgraded `sattline-parser` to `2026.12.1` and exposed its public project,
   semantic, review, and source-slice surfaces through the single parser import
   door.

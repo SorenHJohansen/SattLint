@@ -659,33 +659,16 @@ def target_exists(target: str, cfg: Mapping[str, object]) -> bool:
         ]
     )
 
-    # The parser owns the mode and the candidate extensions. Code discovery is
-    # case-insensitive under the language name table, but the parser's companion
-    # index covers sidecars and graphics, not code bodies, so probe the exact
-    # names first and fall back to a language-identity directory scan.
+    # The parser owns mode candidates, ordered roots, language identity, and
+    # exact/case-variant resolution. Its lookup resolves the target in the same
+    # pass a load uses instead of a SattLint directory scan.
     mode = str(cfg.get("mode", "official")).strip().casefold()
     load_mode = parser_api.LoadMode.DRAFT if mode == "draft" else parser_api.LoadMode.OFFICIAL
-    extensions = parser_api.code_ext_candidates(load_mode)
-    wanted = {extension.lower() for extension in extensions}
-    target_key = parser_api.UnitIdentity.of(target).key
-
-    for directory in dirs:
-        if not directory.is_dir():
-            continue
-        for extension in extensions:
-            if (directory / f"{target}{extension}").is_file():
-                return True
-        try:
-            entries = sorted(directory.iterdir(), key=lambda entry: entry.name)
-        except OSError:
-            continue
-        for entry in entries:
-            if entry.suffix.lower() not in wanted or not entry.is_file():
-                continue
-            if parser_api.UnitIdentity.of(entry.stem).key == target_key:
-                return True
-
-    return False
+    try:
+        lookup = parser_api.ProjectLookup(dirs, load_mode)
+        return lookup.find_code(target) is not None
+    except (OSError, parser_api.ProjectLoadError):
+        return False
 
 
 def _selected_analyzer_keys(cfg: Mapping[str, object]) -> frozenset[str]:

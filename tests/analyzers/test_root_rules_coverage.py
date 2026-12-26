@@ -10,10 +10,10 @@ cyclomatic node counting, and library-contract parameter values.
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-import pytest
 from sattline_parser.ast import MappingSource
 from sattline_parser.models.ast_model import (
     Assignment,
@@ -77,9 +77,9 @@ from sattlint.analyzers.library_contracts._identity import LibraryContractIdenti
 from sattlint.analyzers.library_contracts._mappings import ContractResolver
 from sattlint.analyzers.moduletype_usage import analyze_moduletype_usage
 from sattlint.models.load_diagnostics import LoadDiagnostics
-from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import MappingSourceKind
+from sattlint.parser_api import ContractMapping, MappingSourceKind
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -363,17 +363,18 @@ def _usage_picture(
 
 def test_module_type_usage_closes_the_downstream_source_graph_with_cycles() -> None:
     library = _usage_picture()
-    graph = ProjectGraph(
-        ast_by_name={"EquipmentLib": library},
-        source_dependencies={
-            "EQUIPMENTLIB": {"EQUIPMENTLIB", "STAGEONE", "STAGETWO"},
-            "STAGEONE": {"STAGETWO"},
-        },
+    graph = project_graph_from_pictures(
+        {"EquipmentLib": library},
+        dependencies={"EquipmentLib": ("EquipmentLib", "StageOne", "StageTwo"), "StageOne": ("StageTwo",)},
+        source_paths={"EquipmentLib": Path("EquipmentLib.s")},
+        libraries={"EquipmentLib": "EquipmentLib"},
         diagnostics=LoadDiagnostics(
             unavailable_libraries={"STAGETWO"},
             missing=["A downstream source is unavailable"],
         ),
     )
+    library = graph.program_for("EquipmentLib")
+    assert library is not None
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -386,8 +387,13 @@ def test_module_type_usage_closes_the_downstream_source_graph_with_cycles() -> N
 
 def test_module_type_usage_tolerates_a_root_origin_without_a_source_file() -> None:
     library = _usage_picture()
-    graph = ProjectGraph(ast_by_name={"EquipmentLib": library})
-    graph.record_root_origin("EquipmentLib")
+    graph = project_graph_from_pictures(
+        {"EquipmentLib": library},
+        source_paths={"EquipmentLib": None},
+        libraries={"EquipmentLib": "EquipmentLib"},
+    )
+    library = graph.program_for("EquipmentLib")
+    assert library is not None
 
     report = analyze_moduletype_usage(library, AnalysisContext(library, graph, target_is_library=True))
 
@@ -655,6 +661,20 @@ def _reference_mapping(target: str, source: str | None, *, is_global: bool = Fal
     )
 
 
+def _contract_resolver(
+    moduletype: ModuleTypeDef,
+    instance: ModuleTypeInstance,
+) -> ContractResolver:
+    picture = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[moduletype],
+        submodules=[instance],
+    )
+    graph = project_graph_from_pictures({"Root": picture})
+    return ContractResolver(picture, graph=graph)
+
+
 def test_contract_resolver_returns_none_for_an_unresolvable_moduletype() -> None:
     picture = BasePicture(header=_hdr("Root"))
     resolver = ContractResolver(picture)
@@ -662,13 +682,13 @@ def test_contract_resolver_returns_none_for_an_unresolvable_moduletype() -> None
     assert resolver.resolve_moduletype(_contract_instance("Slot", []), None) is None
 
 
-def test_contract_parameter_value_falls_back_to_a_typed_default() -> None:
+def test_contract_parameter_value_uses_a_parser_default() -> None:
     moduletype = _contract_moduletype(
         parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING, init_value="  Auto  ")]
     )
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
-
-    value = resolver.parameter_value(_contract_instance("Header1", []), moduletype, "Usage")
+    instance = _contract_instance("Header1", [])
+    resolver = _contract_resolver(moduletype, instance)
+    value = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
 
     assert (value.kind, value.value, value.display) == ("default", "auto", "'  Auto  '")
     assert value.is_literal is False
@@ -678,9 +698,11 @@ def test_contract_parameter_value_normalizes_a_numeric_default() -> None:
     moduletype = _contract_moduletype(
         parameters=[Variable(name="Severity", datatype=ScalarDatatype.INTEGER, init_value=7)]
     )
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    instance = _contract_instance("Header1", [])
+    # The parser contract reports the typed initializer, normalized for comparison.
+    resolver = _contract_resolver(moduletype, instance)
 
-    value = resolver.parameter_value(_contract_instance("Header1", []), moduletype, "Severity")
+    value = resolver.parameter_value(instance, moduletype, "Severity", module_path=["Root", "Header1"])
 
     assert (value.kind, value.value, value.display) == ("default", "7", "7")
 
@@ -697,33 +719,109 @@ def test_contract_parameter_value_ignores_mappings_for_other_parameters() -> Non
             _value_mapping("Usage", "Master"),
         ],
     )
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    resolver = _contract_resolver(moduletype, instance)
 
-    value = resolver.parameter_value(instance, moduletype, "Usage")
+    value = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
 
     assert (value.kind, value.value, value.display) == ("literal", "master", "Master")
 
 
-def test_contract_parameter_value_reports_an_empty_literal_mapping() -> None:
-    moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
-
-    value = resolver.parameter_value(
-        _contract_instance("Header1", [_value_mapping("Usage", None)]), moduletype, "Usage"
+def test_contract_mapping_value_reports_an_empty_literal_mapping() -> None:
+    mapping = cast(
+        ContractMapping,
+        SimpleNamespace(
+            source_kind=MappingSourceKind.LITERAL,
+            literal_value=None,
+            source_literal=None,
+            source_path=(),
+            source_text=None,
+        ),
     )
+
+    value = mappings_module._contract_mapping_value(mapping)
 
     assert (value.kind, value.value, value.display) == ("unknown", None, "empty literal mapping")
 
 
-def test_contract_parameter_value_reports_an_unmapped_variable_reference() -> None:
+def test_contract_mapping_value_uses_literal_and_reference_fallbacks() -> None:
+    def mapping(
+        *,
+        source_kind: MappingSourceKind,
+        literal_value: object | None = None,
+        source_literal: object | None = None,
+        source_path: tuple[str, ...] = (),
+        source_text: str | None = None,
+    ) -> ContractMapping:
+        return cast(
+            ContractMapping,
+            SimpleNamespace(
+                source_kind=source_kind,
+                literal_value=literal_value,
+                source_literal=source_literal,
+                source_path=source_path,
+                source_text=source_text,
+            ),
+        )
+
+    literal = mappings_module._contract_mapping_value(
+        mapping(source_kind=MappingSourceKind.LITERAL, source_literal="Master")
+    )
+    assert (literal.kind, literal.value, literal.display) == ("literal", "master", "Master")
+
+    reference = mappings_module._contract_mapping_value(
+        mapping(source_kind=MappingSourceKind.VARIABLE, source_text="ConfiguredUsage")
+    )
+    assert (reference.kind, reference.value, reference.display) == (
+        "reference",
+        identifier_key("ConfiguredUsage"),
+        "ConfiguredUsage",
+    )
+
+    global_reference = mappings_module._contract_mapping_value(
+        mapping(source_kind=MappingSourceKind.GLOBAL, source_text="GlobalUsage")
+    )
+    assert (global_reference.kind, global_reference.value, global_reference.display) == (
+        "reference",
+        identifier_key("GlobalUsage"),
+        "GLOBAL GlobalUsage",
+    )
+
+
+def test_contract_parameter_value_rejects_an_unresolved_typedef_path() -> None:
     moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    container = ModuleTypeDef(
+        name="Container",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[_contract_instance("Header1", [_value_mapping("Usage", "Master")])],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    picture = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[moduletype, container],
+    )
+    instance = _contract_instance("Header1", [_value_mapping("Usage", "Master")])
+    resolver = ContractResolver(picture)
 
     value = resolver.parameter_value(
-        _contract_instance("Header1", [_reference_mapping("Usage", None)]),
+        instance,
         moduletype,
         "Usage",
+        module_path=["Root", "TypeDef:Container", "Header1"],
     )
+
+    assert (value.kind, value.value, value.display) == ("unknown", None, "Usage is not configured")
+
+
+def test_contract_parameter_value_reports_an_unmapped_variable_reference() -> None:
+    moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
+    instance = _contract_instance("Header1", [_reference_mapping("Usage", None)])
+    resolver = _contract_resolver(moduletype, instance)
+
+    value = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
 
     assert (value.kind, value.value, value.display) == ("unknown", None, "unmapped variable reference")
 
@@ -735,22 +833,20 @@ def test_contract_parameter_value_reports_an_unconfigured_unknown_parameter() ->
             Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING),
         ]
     )
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    instance = _contract_instance("Header1", [])
+    resolver = _contract_resolver(moduletype, instance)
 
-    value = resolver.parameter_value(_contract_instance("Header1", []), moduletype, "Missing")
+    value = resolver.parameter_value(instance, moduletype, "Missing", module_path=["Root", "Header1"])
 
     assert (value.kind, value.value, value.display) == ("unknown", None, "Missing is not configured")
 
 
 def test_contract_parameter_value_keeps_a_global_reference_display() -> None:
     moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    instance = _contract_instance("Header1", [_reference_mapping("Usage", " ConfiguredUsage ", is_global=True)])
+    resolver = _contract_resolver(moduletype, instance)
 
-    value = resolver.parameter_value(
-        _contract_instance("Header1", [_reference_mapping("Usage", " ConfiguredUsage ", is_global=True)]),
-        moduletype,
-        "Usage",
-    )
+    value = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
 
     assert (value.kind, value.value, value.display) == (
         "reference",
@@ -761,13 +857,10 @@ def test_contract_parameter_value_keeps_a_global_reference_display() -> None:
 
 def test_contract_parameter_value_keeps_a_mapped_variable_reference_display() -> None:
     moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
+    instance = _contract_instance("Header1", [_reference_mapping("Usage", "ConfiguredUsage")])
+    resolver = _contract_resolver(moduletype, instance)
 
-    value = resolver.parameter_value(
-        _contract_instance("Header1", [_reference_mapping("Usage", "ConfiguredUsage")]),
-        moduletype,
-        "Usage",
-    )
+    value = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
 
     assert (value.kind, value.value, value.display) == (
         "reference",
@@ -776,67 +869,50 @@ def test_contract_parameter_value_keeps_a_mapped_variable_reference_display() ->
     )
 
 
-def test_contract_parameter_value_uses_contract_formals_and_rejects_missing_or_unset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_contract_parameter_value_rejects_missing_or_unset_formals() -> None:
     moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
     instance = _contract_instance("Header1", [])
+    resolver = _contract_resolver(moduletype, instance)
 
-    def install_formals(formals: tuple[SimpleNamespace, ...]) -> None:
-        def fake_contract(*_args: object, **_kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(mappings=(), formals=formals)
+    missing = resolver.parameter_value(instance, moduletype, "Missing", module_path=["Root", "Header1"])
+    assert (missing.kind, missing.value, missing.display) == ("unknown", None, "Missing is not configured")
 
-        monkeypatch.setattr(mappings_module, "module_contract", fake_contract)
-
-    install_formals(())
-    missing = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
-    assert (missing.kind, missing.value, missing.display) == ("unknown", None, "Usage is not configured")
-
-    install_formals((SimpleNamespace(name="Usage", initializer=None),))
     unset = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
     assert (unset.kind, unset.value, unset.display) == ("unknown", None, "Usage is not configured")
 
-    install_formals((SimpleNamespace(name="Usage", initializer="  Auto  "),))
-    defaulted = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
-    assert (defaulted.kind, defaulted.value, defaulted.display) == ("default", "auto", "'  Auto  '")
 
-
-def test_contract_parameter_value_reports_empty_contract_mapping_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_contract_parameter_value_rejects_an_unresolved_contract() -> None:
     moduletype = _contract_moduletype(parameters=[Variable(name="Usage", datatype=ScalarDatatype.IDENTSTRING)])
-    resolver = ContractResolver(BasePicture(header=_hdr("Root")))
-    instance = _contract_instance("Header1", [])
+    instance = _contract_instance("Header1", [_value_mapping("Usage", "Master")])
+    resolver = ContractResolver(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
 
+    value = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+
+    assert (value.kind, value.value, value.display) == ("unknown", None, "Usage is not configured")
+
+
+def test_contract_mapping_value_reports_empty_contract_mapping_values() -> None:
     def mapping(
         *,
         source_kind: MappingSourceKind,
         source_path: tuple[str, ...] = (),
         source_text: str | None = None,
-    ) -> SimpleNamespace:
-        return SimpleNamespace(
-            target_name="Usage",
-            selected=True,
-            source_kind=source_kind,
-            literal_value=None,
-            source_literal=None,
-            source_path=source_path,
-            source_text=source_text,
+    ) -> ContractMapping:
+        return cast(
+            ContractMapping,
+            SimpleNamespace(
+                source_kind=source_kind,
+                literal_value=None,
+                source_literal=None,
+                source_path=source_path,
+                source_text=source_text,
+            ),
         )
 
-    def install_mapping(value: SimpleNamespace) -> None:
-        def fake_contract(*_args: object, **_kwargs: object) -> SimpleNamespace:
-            return SimpleNamespace(mappings=(value,), formals=())
-
-        monkeypatch.setattr(mappings_module, "module_contract", fake_contract)
-
-    install_mapping(mapping(source_kind=MappingSourceKind.LITERAL))
-    literal = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+    literal = mappings_module._contract_mapping_value(mapping(source_kind=MappingSourceKind.LITERAL))
     assert (literal.kind, literal.value, literal.display) == ("unknown", None, "empty literal mapping")
 
-    install_mapping(mapping(source_kind=MappingSourceKind.VARIABLE, source_text=None))
-    reference = resolver.parameter_value(instance, moduletype, "Usage", module_path=["Root", "Header1"])
+    reference = mappings_module._contract_mapping_value(mapping(source_kind=MappingSourceKind.VARIABLE))
     assert (reference.kind, reference.value, reference.display) == (
         "unknown",
         None,

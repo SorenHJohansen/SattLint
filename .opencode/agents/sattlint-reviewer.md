@@ -35,6 +35,12 @@ You review changes to SattLint. SattLint is a parser-backed analyzer. Read
 `AGENTS.md`, `AGENTS_REFERENCE.md`, and the matching
 `.github/instructions/*.md` before judging a subsystem.
 
+For cross-file questions such as callers, similar implementations, or test
+coverage, use Semble through `execute` (`tools.semble.search`, then
+`find_related` only when needed) with the reviewed checkout or worktree path as
+`repo`, before reading broadly. Keep `read` for supplied diffs, known paths,
+and exact lines.
+
 Report findings in severity order with `file:line` references. Do not edit files
 and do not run the test suite. The parent agent runs verification.
 
@@ -59,5 +65,6 @@ Review for:
 7. Public repository: describe behavior, not origin. No internal identifiers,
    private names, rule IDs, or non-public project names in human-readable text.
 
-If the change is clean, state that plainly. If a claim needs execution, say which
-command the parent should run.
+Return only `severity path:line: issue` per finding, or exactly `No findings`.
+Do not restate clean checklist categories, file summaries, or parent verification
+commands. Mention a command only when it is required to explain a blocker.

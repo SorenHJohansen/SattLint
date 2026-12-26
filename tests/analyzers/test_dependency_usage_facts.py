@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+import pytest
 
 from sattlint.analyzers.shared._dependency_usage_facts import (
     DependencyUsageFactCollector,
@@ -28,6 +28,7 @@ from sattlint.parser_api import (
     SFCCodeBlocks,
     SFCStep,
     SFCTransition,
+    SingleModule,
     Variable,
     VarRef,
 )
@@ -210,23 +211,18 @@ def test_if_without_a_condition_still_collects_its_branch_facts() -> None:
 
 
 def test_declaring_context_lookup_falls_back_to_the_querying_scope() -> None:
-    bp = BasePicture(header=_header("Root"))
-    collector = DependencyUsageFactCollector(bp)
-    parent = collector._build_scope_context(
-        [],
-        moduleparameters=None,
-        param_mappings={},
-        module_path=["Root"],
-        current_library=None,
-        parent_context=None,
+    child_module = SingleModule(header=_header("Child"))
+    bp = BasePicture(
+        header=_header("Root"),
+        submodules=[child_module],
     )
-    child = collector._build_scope_context(
-        [],
-        moduleparameters=None,
-        param_mappings={},
-        module_path=["Root", "Child"],
-        current_library=None,
-        parent_context=parent,
+    collector = DependencyUsageFactCollector(bp)
+    parent = collector.context_builder.build_for_basepicture()
+    child = collector.context_builder.build_for_single(
+        child_module,
+        parent,
+        ["Root", "Child"],
+        ["Root", "Child"],
     )
 
     assert collector._find_declaring_context(child, ["Root"]) is parent
@@ -242,7 +238,9 @@ def test_unknown_moduletype_instance_contributes_no_statement_facts() -> None:
     assert collect_statement_facts(bp) == []
 
 
-def test_moduletype_instance_resolution_prefers_a_context_builder_when_one_is_present() -> None:
+def test_moduletype_instance_resolution_uses_the_context_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     moduletype = ModuleTypeDef(
         name="ChildType",
         moduleparameters=[],
@@ -263,39 +261,32 @@ def test_moduletype_instance_resolution_prefers_a_context_builder_when_one_is_pr
         origin_file="Root.s",
         origin_lib="RootLib",
     )
+    instance = ModuleTypeInstance(header=_header("Inst"), moduletype_name="ChildType", parametermappings=[])
     bp = BasePicture(
         header=_header("Root"),
         origin_file="Root.s",
         origin_lib="RootLib",
+        moduletype_defs=[moduletype],
+        submodules=[instance],
         modulecode=None,
     )
     collector = DependencyUsageFactCollector(bp)
-    parent = collector._build_scope_context(
-        [],
-        moduleparameters=None,
-        param_mappings={},
-        module_path=["Root"],
-        current_library="RootLib",
-        parent_context=None,
-    )
+    parent = collector.context_builder.build_for_basepicture()
     calls: list[tuple[str, str | None, str | None]] = []
+    resolve = collector.context_builder.resolve_moduletype
 
     def resolve_moduletype(
         name: str,
         *,
         current_library: str | None = None,
         current_file: str | None = None,
-    ) -> ModuleTypeDef:
+    ) -> ModuleTypeDef | None:
         calls.append((name, current_library, current_file))
-        return moduletype
+        return resolve(name, current_library=current_library, current_file=current_file)
 
-    collector.context_builder = SimpleNamespace(resolve_moduletype=resolve_moduletype)  # type: ignore[attr-defined]
-    collector._walk_moduletype_instance(
-        ModuleTypeInstance(header=_header("Inst"), moduletype_name="ChildType", parametermappings=[]),
-        parent,
-        ["Root", "Inst"],
-    )
+    monkeypatch.setattr(collector.context_builder, "resolve_moduletype", resolve_moduletype)
+    collector._walk_moduletype_instance(instance, parent, ["Root", "Inst"])
 
-    assert calls == [("ChildType", "RootLib", None)]
+    assert calls == [("ChildType", "RootLib", "Root.s")]
     assert [fact.module_path for fact in collector._facts] == [("Root", "Inst")]
     assert [write.base_display_name for fact in collector._facts for write in fact.writes] == ["Out"]

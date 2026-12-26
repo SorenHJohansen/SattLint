@@ -66,14 +66,18 @@ The analysis report cache stores one analyzer report per target and analyzer.
   decide what a finding means without changing the shape of a cached record. A
   test pins a digest of the resolution modules, so a resolution change fails
   the suite until the version is bumped.
-- The payload includes the report and a file manifest; the manifest is
-  validated before the report is used.
+- The payload includes the report and a compact digest of the file manifest;
+  the manifest itself is stored beside it as minified signed JSON with sorted
+  keys. The manifest is validated before the report is used.
 - The cache is stored under a directory named for the report schema,
   key-schema, cached-model, resolution-foundation, analyzer-scope, and parser
   versions. Entries from another generation are pruned instead of read. Once
   no process has written them recently, old reports are also pruned when their
   analyzer version changed or their analyzer is no longer enabled, while
   reserved target metadata entries stay active.
+- A report payload no longer repeats the full manifest. It records the cache
+  key and the compact manifest digest, and the signed manifest is the one
+  source of the file snapshot. Both sides are checked before a report is used.
 
 The semantic foundation is not persisted. It holds references to parser objects
 from one specific parse, so restoring it from disk would create identity
@@ -89,6 +93,29 @@ its manifest still matches the files on disk. A manifest that includes a
 directory records the directory itself, so adding a new ICF file invalidates
 the entry even though the old file list has not changed.
 
+Manifest validation first checks every file's recorded stats, so one moved
+file skips hashing every unrelated file; the second pass confirms the current
+digests. Where the parser already read a source artifact, its exact source
+proof supplies the manifest entry instead of hashing the file again. A bounded
+process-local digest memo is used only on POSIX, where the status-change
+instant proves a write moved; Windows keeps full hashing on every check. The
+loaded manifest and its validated snapshot travel with the analysis run, seed
+the per-target report snapshot cache, and a save is refused when that proof
+moved. Completeness, presentation, and analyzer reports for one target share
+that one snapshot proof.
+
+The loader attaches report-cache metadata only when discovery planning and
+manifest capture both complete. If the parser discovery plan fails or a
+manifest input cannot be statted or read, the graph loads without a cache key,
+so completeness, presentation, and analyzer saves are skipped instead of
+recapturing a proof after the input changes.
+
+Reverse-consumer discovery and parsed dependency names use the parser load
+session's metadata-validated sidecar cache. Discovery reuses its result across
+lookups in one session until one of the sidecars it read, or the workspace
+sidecar set, changes its recorded metadata. A sidecar whose stats no longer
+match its declaration snapshot is rejected rather than cached.
+
 ## Cache safety
 
 - Payloads are written through a temporary file and an atomic replace.
@@ -103,11 +130,17 @@ the entry even though the old file list has not changed.
   Windows that field is the creation instant, so nothing a write does is visible
   in the stats; the memo is disabled there and every read hashes the files
   again.
+- A bounded process-local file digest memo uses the same POSIX status-change
+  proof and records the file identity, size, modification instant, and change
+  instant alongside the digest. Windows hashes on every check.
 - A report write verifies the snapshot captured before the analyzer ran. On
   POSIX, one snapshot per target is reused across its analyzers while the
   recorded stats still match, so unchanged files are not hashed once per
   analyzer. A stat mismatch refuses the write, and platforms without an
   observable status-change instant always verify the file digests again.
+- One manifest validation is grouped by file snapshot identity, and manifest
+  and payload availability is checked before any manifest validation, so entries
+  sharing one snapshot validate once and a missing sibling costs no hashing.
 - Presentation and completeness entries are rewritten only when the current
   entry does not already hold the same value.
 - The signing key lives inside the cache tree in a per-user directory, so
@@ -119,6 +152,9 @@ the entry even though the old file list has not changed.
 - Both the payload and the manifest record the cache key they were written for.
   An entry copied onto another key is a miss, so write access to the cache
   directory cannot make one target analyze another target's graph.
+- Payload validation accepts only an ASCII single-component cache key and a
+  lowercase SHA-256 manifest digest, so a malformed or non-ASCII value is a
+  miss before any cache path is resolved or compared.
 - The signing key is trusted only when it is a regular file of the expected size,
   owned by the current user, and inaccessible to group and other. A symlink, a
   foreign owner, or a wider mode makes the entry a miss rather than following the
@@ -128,6 +164,10 @@ the entry even though the old file list has not changed.
   crafted payload therefore cannot reach introspection helpers, code builders, a
   process launch, or another arbitrary callable, even when it carries a valid
   signature.
+- A final directory and any missing ancestor created for the cache is made
+  owner-only, so the process umask cannot leave a parent group-writable and
+  make the parser disable its cache. A location that still cannot be proven
+  private degrades to an uncached run.
 - A failed write is logged and the run continues.
 - An unusable cache directory degrades to an uncached run.
 
@@ -167,8 +207,51 @@ valid entry just because it is old; freshness is decided by the manifest.
 
 The parser owns pruning of its per-file AST cache under the same cache root.
 
-The interactive shell refreshes the parser AST cache by loading each target
-when a project is opened. The headless CLI exposes two separate switches on
+The parser cache directory and any missing ancestors SattLint creates for it are
+owner-only, so a permissive umask cannot silently disable the parser cache. A
+cache location that still cannot be proven private degrades to an uncached
+load instead of stopping the run.
+
+Opening a project, including a restart of the interactive shell, does not wait
+on the parser AST cache. The shell renders immediately and moves target
+scanning, run-history loading, report probing, and stale-report prewarming off
+the UI thread. When the report cache proves every selected target current, the
+probe skips loading the parser project entirely. When reports are missing or
+stale, a background prewarm runs in a short-lived child process with status and
+Run log progress while the shell stays interactive. Prewarm persists analyzer
+report-cache entries only: it writes no run history, formats no analyzer
+reports, and skips per-run analyzers such as ICF.
+
+Each project, configuration, or plugin change publishes a new project
+generation token. A generation change or an explicit cancel invalidates and
+cancels the active prewarm. A successful configuration save also schedules a
+fresh probe after target add or removal, source-root or mode changes, analyzer
+selection changes, and project or app analysis settings changes; a newly added
+target starts prewarm as soon as the project has selected analyzers and an
+available report cache. A failed save and plugin changes that require restart
+do not start new prewarm work. Starting an analysis or a manual cache refresh
+while prewarm is active cancels prewarm and waits for it to stop before the new
+cache writer starts; report probing and cache writers are serialized inside one
+UI process, so two cache writers never run concurrently there. A completed
+manual parser AST cache refresh schedules a fresh report probe. The parser load
+session and cache handles used by a prewarm or child analysis follow the
+parser lifecycle contract: one short-lived session per operation, closed on
+every exit path, and no parser session shared across threads. No persistent
+analysis worker is kept: the child process returns its parsed graphs and
+analyzer indexes to the OS, and environment or plugin changes naturally start
+a fresh process while the parser AST cache remains the persisted reuse path.
+**Refresh AST cache** in Configuration Settings remains the explicit parser
+cache refresh action, and the headless `--refresh-ast` switch keeps its
+behavior.
+
+Startup cache diagnostics delegate to the parser's read-only cache status API
+and report whether the parser cache is enabled, the disabled reason, identity
+digest and match flag, cache version, and entry count, together with parser AST
+hit, miss, and save counts, lookup activity, and manifest or report probe
+counts. Reading them never creates a directory, writes an identity marker,
+prunes or touches an entry, or opens a writable cache handle. With debug logging
+on, opening a project writes one diagnostics line to the Run log without
+loading the project. The headless CLI exposes two separate switches on
 `analyze`, one per decision:
 
 - `--no-cache` ignores stored analyzer reports and re-runs every analyzer.
@@ -395,8 +478,12 @@ When profiling is enabled, JSONL events are written to:
 <cache root>/profile/profile.jsonl
 ```
 
-The log records load stages, analyzer durations, phase timings, and bottleneck
-information. It is diagnostic output, not part of analysis results.
+The log records load stages, analyzer durations, phase timings, bottleneck
+information, and typed counters for manifest hashing, directory scans, sidecar
+reads, report-cache probes, parser AST cache hits, misses, and saves, parser
+cache enablement and disabled reason, and AST decode/freeze durations. Inspect
+and review events carry their own stage timings and counters. It is diagnostic
+output, not part of analysis results.
 
 The profile directory is created with mode `0700` and the log with mode `0600`.
 The log is capped at 8 MiB. Before an append would exceed the cap, the current

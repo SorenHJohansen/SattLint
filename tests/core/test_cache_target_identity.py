@@ -6,6 +6,7 @@ from sattline_parser.models.ast_model import BasePicture, ModuleHeader
 
 from sattlint.cache import compute_cache_key
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import SattLineProgram, SattLineProject
 
 
 def test_ascii_case_variants_share_one_cache_entry() -> None:
@@ -28,8 +29,9 @@ def test_target_identity_matches_the_program_index() -> None:
         header=ModuleHeader(name="Library", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
         program_name="Library",
     )
-    graph = ProjectGraph(ast_by_name={"Library": program})
+    project = SattLineProject.from_programs({"Library": SattLineProgram(name="Library", code=program)})
+    graph = ProjectGraph(project=project)
 
     cfg: dict[str, object] = {"program_dir": ".", "mode": "program"}
     assert compute_cache_key(cfg, analysis_target="Library") == compute_cache_key(cfg, analysis_target="library")
-    assert graph.program_for("library") is program
+    assert graph.program_for("library") is project.get("library").code

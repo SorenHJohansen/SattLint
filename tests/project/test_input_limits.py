@@ -38,7 +38,6 @@ from sattlint.project.loading import (
     _configured_source_roots,
     _enforce_input_limits,
     _source_size_snapshot,
-    _source_suffixes,
     _SourceSizeSnapshot,
     cache_manifest_files,
     iter_loaded_projects,
@@ -102,13 +101,8 @@ def _unexpected_cache_key(_cfg: ConfigDict, _target: str) -> str:
 
 
 def _source_snapshot(cfg: ConfigDict) -> _SourceSizeSnapshot:
-    """The stat snapshot the preflight accepts, exposed for the test's assertion."""
-    return _source_size_snapshot(
-        _configured_source_roots(cfg),
-        _source_suffixes(cfg),
-        source_byte_limit(cfg),
-        project_byte_limit(cfg),
-    )
+    """The parser-inventory size snapshot the preflight accepts."""
+    return _source_size_snapshot(cfg)
 
 
 def test_source_file_over_the_limit_fails_before_parsing(tmp_path: Path) -> None:
@@ -532,8 +526,7 @@ def test_missing_optional_root_is_omitted_from_the_manifest_and_changes_the_key(
     files = cache_manifest_files(
         cfg,
         ProjectGraph(),
-        find_dependency_path_fn=lambda _name: None,
-        resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+        plan=None,
     )
 
     assert icf_dir not in files

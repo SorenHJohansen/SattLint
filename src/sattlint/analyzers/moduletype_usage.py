@@ -40,7 +40,8 @@ def _collect_definitions(
     base_picture: BasePicture,
     graph: ProjectGraph | None,
 ) -> tuple[list[BasePicture], list[ModuleTypeDef], dict[str, list[ModuleTypeDef]]]:
-    pictures = [] if graph is None else list(graph.ast_by_name.values())
+    view = None if graph is None else graph.view
+    pictures = [] if view is None else list(view.program_pictures().values())
     if not any(
         picture is base_picture
         or (
@@ -52,7 +53,7 @@ def _collect_definitions(
     ):
         pictures.append(base_picture)
     collected = [definition for picture in [base_picture, *pictures] for definition in picture.moduletype_defs] + (
-        [] if graph is None else list(graph.moduletype_defs.values())
+        [] if view is None else list(view.loaded_moduletype_defs())
     )
     unique: dict[tuple[str, str, str], ModuleTypeDef] = {}
     for definition in collected:
@@ -129,13 +130,14 @@ def analyze_moduletype_usage(
         target_name = Path(base_picture.origin_file).stem if base_picture.origin_file else base_picture.header.name
         target_name = unit_key(target_name)
         downstream: set[str] = set()
-        pending = list(graph.source_dependencies.get(target_name, set()))
+        source_dependencies = graph.view.source_dependencies()
+        pending = list(source_dependencies.get(target_name, set()))
         while pending:
             dependency = unit_key(pending.pop())
             if dependency == target_name or dependency in downstream:
                 continue
             downstream.add(dependency)
-            pending.extend(graph.source_dependencies.get(dependency, set()))
+            pending.extend(source_dependencies.get(dependency, set()))
         unavailable = {unit_key(name) for name in graph.diagnostics.unavailable_libraries}
         if graph.diagnostics.failures or not unavailable or not unavailable.issubset(downstream):
             raise ValueError("Module-type usage is incomplete because consumer source could not be loaded.")
@@ -189,7 +191,7 @@ def _consumer_units(graph: ProjectGraph | None) -> dict[str, set[str]]:
     consumers: dict[str, set[str]] = defaultdict(set)
     if graph is None:
         return consumers
-    for source, dependencies in graph.source_dependencies.items():
+    for source, dependencies in graph.view.source_dependencies().items():
         source_key = unit_key(source)
         for dependency in dependencies:
             dependency_key = unit_key(dependency)
@@ -208,7 +210,7 @@ def _declared_units_by_origin(graph: ProjectGraph | None) -> dict[str, str]:
     declared: dict[str, str] = {}
     if graph is None:
         return declared
-    for unit_name, origin in graph.root_origins.items():
+    for unit_name, origin in graph.view.root_origins().items():
         origin_file = origin.origin_file
         if origin_file is None:
             continue

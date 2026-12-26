@@ -7,7 +7,9 @@ from typing import Any, ClassVar
 import pytest
 from sattline_parser.ast import VarRef
 from sattline_parser.models.ast_model import (
+    BasePicture,
     ScalarDatatype,
+    SingleModule,
     Variable,
 )
 
@@ -30,9 +32,10 @@ from sattlint.reporting.variables_report import (
     VariableIssue,
     VariablesReport,
 )
-from sattlint.resolution import AccessKind, CanonicalPath, ScopeContext
+from sattlint.resolution import AccessKind, CanonicalPath, ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
+from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import ns as _ns
 
 variable_issue_collection_impl = variable_issue_collection_module
@@ -435,11 +438,17 @@ def test_alias_back_propagation_reaches_the_root_whatever_the_link_order() -> No
     assert usage_by_id[id(middle)].field_reads == {"Value": [["Root", "LeafModule"]]}
 
 
-def _resolution_context(resolved: Variable | None) -> Any:
-    def _resolve(_name: str) -> tuple[Variable | None, str, list[str], list[str]]:
-        return (resolved, "", [], [])
-
-    return SimpleNamespace(resolve_variable=_resolve)
+def _resolution_context(resolved: Variable | None) -> ScopeContext:
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[] if resolved is None else [resolved],
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    return ContextBuilder(base_picture).build_for_basepicture()
 
 
 def test_output_bindings_cover_status_unresolved_and_ignorable_paths() -> None:
@@ -540,11 +549,30 @@ def test_usage_tracker_shares_scope_path_tuples_and_peeks_without_creating() -> 
     assert tracker.access_graph.events[-1].use_module_path == ("Root", "Fallback")
     assert tracker.access_graph.events[-1].use_display_path == ("Root", "Fallback")
 
-    scope_context = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root", "Child"],
-        display_module_path=["Root<BP>", "Child<SM>"],
+    child = SingleModule(
+        header=_hdr("Child"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[child],
+        modulecode=None,
+        moduledef=None,
+    )
+    builder = ContextBuilder(base_picture)
+    scope_context = builder.build_for_single(
+        child,
+        builder.build_for_basepicture(),
+        ["Root", "Child"],
+        ["Root<BP>", "Child<SM>"],
     )
     tracker.record_access(
         AccessKind.WRITE,

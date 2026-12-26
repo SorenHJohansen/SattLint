@@ -3,16 +3,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 
 from sattlint.cache import compute_cache_key
 from sattlint.config import DEFAULT_CONFIG
+from sattlint.config.string_capacities import StringCapacities
 from sattlint.config.types import ConfigDict
-from sattlint.models.project_graph import ProjectGraph
-from sattlint.parser_api import BasePicture, CompanionIndex, LoadValidation, ProjectLoadError, SattLineProject
+from sattlint.models.project_graph import GraphicsAttachments, ProjectGraph
+from sattlint.parser_api import (
+    BasePicture,
+    CompanionIndex,
+    DataType,
+    GraphicsModel,
+    LoadValidation,
+    ModuleTypeDef,
+    ProjectLoadError,
+    SattLineProject,
+)
 from sattlint.project import loading as loading_module
 from sattlint.project import loading_support as loading_support_module
 from sattlint.project import parser_adapter
@@ -20,11 +30,13 @@ from sattlint.project.loader_config import build_parser_binding
 from sattlint.project.parser_adapter import (
     ParserProjectBatch,
     ParserProjectBinding,
-    convert_project_into_graph,
-    find_dependency_path,
+    attach_parser_project,
+    build_project_analysis,
     load_parser_project,
 )
 from sattlint.project.support import cache_key_for_target, require_analyzed_targets
+from sattlint.utils.casefolding import unit_key
+from tests.helpers.parser_project_graph import project_graph_with_sources
 
 _PROGRAM = """"Syntax version 2.23, date: 2026-01-01-00:00:00.000 N"
 "Original file date: ---"
@@ -96,27 +108,42 @@ def _two_pass_baseline(
     consumer_names: Sequence[str],
 ) -> tuple[ProjectGraph, ParserProjectBinding]:
     binding = build_parser_binding(cfg, parser_cache_dir=None)
-    lib_names: dict[str, str] = {}
     graph = ProjectGraph()
     target_project = load_parser_project(binding, [target])
-    convert_project_into_graph(target_project, graph, binding=binding, root_name=target, lib_names=lib_names)
+    build_project_analysis(target_project, graph, binding=binding, root_names=[target])
+    attach_parser_project(graph, target_project)
     for consumer in consumer_names:
         consumer_project = load_parser_project(binding, [consumer])
-        convert_project_into_graph(consumer_project, graph, binding=binding, root_name=consumer, lib_names=lib_names)
+        build_project_analysis(consumer_project, graph, binding=binding, root_names=[consumer])
+        attach_parser_project(graph, consumer_project)
     return graph, binding
 
 
+def _definition_keys(definitions: Sequence[ModuleTypeDef | DataType]) -> tuple[tuple[str, str, str], ...]:
+    return tuple(
+        sorted(
+            (
+                unit_key(getattr(item, "origin_lib", None) or ""),
+                unit_key(getattr(item, "name", "")),
+                unit_key(getattr(item, "origin_file", None) or ""),
+            )
+            for item in definitions
+        )
+    )
+
+
 def _graph_signature(graph: ProjectGraph) -> object:
+    pictures = graph.view.program_pictures()
     return (
-        tuple(graph.ast_by_name),
-        tuple(picture.name for picture in graph.ast_by_name.values()),
-        tuple(sorted(graph.source_files)),
-        {name: (origin.source_path, origin.library_name) for name, origin in sorted(graph.root_origins.items())},
-        {name: sorted(dependencies) for name, dependencies in sorted(graph.library_dependencies.items())},
-        {name: sorted(dependencies) for name, dependencies in sorted(graph.source_dependencies.items())},
-        tuple(sorted(graph.moduletype_defs)),
-        tuple(sorted(graph.datatype_defs)),
-        tuple(sorted(graph.source_file_libraries.items())),
+        tuple(pictures),
+        tuple(picture.name for picture in pictures.values()),
+        tuple(sorted(graph.view.source_files())),
+        {name: (origin.source_path, origin.library_name) for name, origin in sorted(graph.view.root_origins().items())},
+        {name: sorted(dependencies) for name, dependencies in sorted(graph.view.library_dependencies().items())},
+        {name: sorted(dependencies) for name, dependencies in sorted(graph.view.source_dependencies().items())},
+        _definition_keys(graph.view.loaded_moduletype_defs()),
+        _definition_keys(graph.view.loaded_datatype_defs()),
+        tuple(sorted(graph.view.source_file_libraries().items())),
         tuple(sorted(graph.graphics_attachments)),
         tuple(
             (
@@ -140,6 +167,55 @@ def _graph_signature(graph: ProjectGraph) -> object:
             for detail in graph.diagnostics.suppressed_diagnostic_details
         ),
     )
+
+
+def test_consumer_processing_view_keeps_prior_accepted_consumers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_dir = tmp_path / "programs"
+    _write_program(program_dir, "Selected")
+    _write_program(program_dir, "AConsumer", deps=("Selected",))
+    _write_program(program_dir, "BConsumer", deps=("Selected",))
+    cfg = _config(program_dir)
+    seen: dict[str, tuple[str, ...]] = {}
+    real_attach = parser_adapter.attach_graphics_companion
+
+    def spy(
+        bp: BasePicture,
+        *,
+        graphics: GraphicsModel | None,
+        companion_path: Path | None,
+        code_path: Path,
+        graph: ProjectGraph,
+        owner_name: str,
+        capacities: StringCapacities,
+        timing_sink: Callable[[str, str, float], None] | None = None,
+        status_callback: Callable[[str], None] | None = None,
+    ) -> GraphicsAttachments:
+        seen[owner_name] = graph.view.program_names()
+        return real_attach(
+            bp,
+            graphics=graphics,
+            companion_path=companion_path,
+            code_path=code_path,
+            graph=graph,
+            owner_name=owner_name,
+            capacities=capacities,
+            timing_sink=timing_sink,
+            status_callback=status_callback,
+        )
+
+    monkeypatch.setattr(parser_adapter, "attach_graphics_companion", spy)
+
+    _bp, graph = _load(cfg)
+
+    assert seen == {
+        "Selected": ("Selected",),
+        "AConsumer": ("Selected", "AConsumer"),
+        "BConsumer": ("Selected", "AConsumer", "BConsumer"),
+    }
+    assert set(graph.view.program_names()) == {"Selected", "AConsumer", "BConsumer"}
 
 
 def test_target_and_reverse_consumer_load_in_one_shared_parser_pass(
@@ -173,9 +249,9 @@ def test_target_and_reverse_consumer_load_in_one_shared_parser_pass(
     _bp, graph = _load(cfg)
 
     assert calls == [("Selected", ("Consumer",))]
-    assert list(graph.ast_by_name) == ["Shared", "Selected", "Consumer"]
-    assert len(graph.ast_by_name) == 3
-    assert {path.name for path in graph.source_files} == {"Selected.s", "Shared.s", "Consumer.s"}
+    assert list(graph.view.program_names()) == ["Shared", "Selected", "Consumer"]
+    assert len(graph.view.program_names()) == 3
+    assert {path.name for path in graph.view.source_files()} == {"Selected.s", "Shared.s", "Consumer.s"}
 
 
 def test_combined_load_matches_the_separate_target_and_consumer_graph(
@@ -190,11 +266,21 @@ def test_combined_load_matches_the_separate_target_and_consumer_graph(
 
     _bp, combined = _load(cfg)
     baseline, baseline_binding = _two_pass_baseline(cfg, "Selected", ("Consumer",))
-    baseline_manifest = loading_module.cache_manifest_files(
-        cfg,
-        baseline,
-        find_dependency_path_fn=lambda name: find_dependency_path(baseline_binding, name),
+    baseline_session = parser_adapter.ProjectLoadSession(
+        baseline_binding.roots,
+        baseline_binding.parser_mode(),
+        strict=True,
     )
+    try:
+        baseline_plan = baseline_session.plan_project(("Selected", "Consumer"))
+        baseline_manifest = loading_module.cache_manifest_files(
+            cfg,
+            baseline,
+            plan=baseline_plan,
+            session=baseline_session,
+        )
+    finally:
+        baseline_session.close()
 
     assert _graph_signature(combined) == _graph_signature(baseline)
     assert combined.cache_provenance.analysis_cache_key == cache_key_for_target(
@@ -240,7 +326,7 @@ def test_a_broken_consumer_is_recorded_without_failing_the_target_or_healthy_con
     cfg = _config(program_dir)
     _bp, graph = _load(cfg)
 
-    assert set(graph.ast_by_name) == {"Selected", "Healthy"}
+    assert set(graph.view.program_names()) == {"Selected", "Healthy"}
     failure = graph.diagnostics.failures["BROKEN"]
     assert failure.name == "Broken"
     assert "failed to parse" in failure.message
@@ -257,7 +343,7 @@ def test_a_missing_consumer_is_recorded_without_failing_the_target(
     cfg = _config(program_dir)
     _bp, graph = _load(cfg)
 
-    assert set(graph.ast_by_name) == {"Selected"}
+    assert set(graph.view.program_names()) == {"Selected"}
     failure = graph.diagnostics.failures["MISSING"]
     assert failure.name == "Missing"
     assert "missing code file" in failure.message
@@ -275,7 +361,7 @@ def test_a_cyclic_consumer_keeps_its_cycle_diagnostic_and_does_not_fail_the_targ
     cfg = _config(program_dir)
     _bp, graph = _load(cfg)
 
-    assert set(graph.ast_by_name) == {"Selected"}
+    assert set(graph.view.program_names()) == {"Selected"}
     for key in ("CYCLEA", "CYCLEB"):
         failure = graph.diagnostics.failures[key]
         assert "Circular dependency detected" in failure.message
@@ -293,30 +379,19 @@ def test_a_broken_target_does_not_convert_any_consumer(
     _write_program(program_dir, "Consumer", deps=("Selected",))
     cfg = _config(program_dir)
     converted: list[str] = []
-    real_convert = loading_module.convert_project_into_graph
+    real_convert = loading_module.build_project_analysis
 
     def spy_convert(
         project: SattLineProject,
         graph: ProjectGraph,
         *,
         binding: ParserProjectBinding,
-        root_name: str,
-        lib_names: dict[str, str] | None = None,
-        extra_roots: Sequence[str] = (),
-        index_program_view: bool = True,
+        root_names: Sequence[str],
     ) -> None:
-        converted.append(root_name)
-        real_convert(
-            project,
-            graph,
-            binding=binding,
-            root_name=root_name,
-            lib_names=lib_names,
-            extra_roots=extra_roots,
-            index_program_view=index_program_view,
-        )
+        converted.extend(root_names)
+        real_convert(project, graph, binding=binding, root_names=root_names)
 
-    monkeypatch.setattr(loading_module, "convert_project_into_graph", spy_convert)
+    monkeypatch.setattr(loading_module, "build_project_analysis", spy_convert)
 
     with pytest.raises(ProjectLoadError, match=r"failed to parse Selected\.s"):
         _load(cfg)
@@ -333,34 +408,23 @@ def test_a_target_that_fails_validation_converts_no_consumer(
     _write_program(program_dir, "Consumer", deps=("Selected",))
     cfg = _config(program_dir)
     converted: list[str] = []
-    real_convert = loading_module.convert_project_into_graph
+    real_convert = loading_module.build_project_analysis
 
     def spy_convert(
         project: SattLineProject,
         graph: ProjectGraph,
         *,
         binding: ParserProjectBinding,
-        root_name: str,
-        lib_names: dict[str, str] | None = None,
-        extra_roots: Sequence[str] = (),
-        index_program_view: bool = True,
+        root_names: Sequence[str],
     ) -> None:
-        converted.append(root_name)
-        real_convert(
-            project,
-            graph,
-            binding=binding,
-            root_name=root_name,
-            lib_names=lib_names,
-            extra_roots=extra_roots,
-            index_program_view=index_program_view,
-        )
+        converted.extend(root_names)
+        real_convert(project, graph, binding=binding, root_names=root_names)
 
     def fail_attach(*_args: object, **_kwargs: object) -> object:
         raise RuntimeError("graphics exploded")
 
     monkeypatch.setattr(parser_adapter, "attach_graphics_companion", fail_attach)
-    monkeypatch.setattr(loading_module, "convert_project_into_graph", spy_convert)
+    monkeypatch.setattr(loading_module, "build_project_analysis", spy_convert)
 
     with pytest.raises(RuntimeError, match="Target 'Selected' was not parsed"):
         _load(cfg)
@@ -384,15 +448,12 @@ def test_a_cyclic_target_raises_before_converting_target_or_consumers(
         _graph: ProjectGraph,
         *,
         binding: ParserProjectBinding,
-        root_name: str,
-        lib_names: dict[str, str] | None = None,
-        extra_roots: Sequence[str] = (),
-        index_program_view: bool = True,
+        root_names: Sequence[str],
     ) -> None:
-        del binding, lib_names, extra_roots, index_program_view
-        converted.append(root_name)
+        del binding
+        converted.extend(root_names)
 
-    monkeypatch.setattr(loading_module, "convert_project_into_graph", fail_convert)
+    monkeypatch.setattr(loading_module, "build_project_analysis", fail_convert)
 
     with pytest.raises(parser_adapter.CircularDependencyError) as excinfo:
         _load(cfg)
@@ -410,16 +471,16 @@ def test_one_workspace_sidecar_scan_serves_reverse_discovery_and_the_manifest(
     _write_program(program_dir, "Consumer", deps=("Selected",))
     cfg = _config(program_dir)
     scans: list[tuple[tuple[str, Path], ...]] = []
-    real_scan = loading_support_module._iter_workspace_reverse_library_consumer_dependency_files
+    real_scan = loading_support_module._workspace_dependency_files
 
-    def counting_scan(scan_cfg: ConfigDict) -> Iterator[tuple[str, Path]]:
-        entries = tuple(real_scan(scan_cfg))
+    def counting_scan(scan_cfg: ConfigDict, *, session: object | None = None) -> tuple[tuple[str, Path], ...]:
+        entries = real_scan(scan_cfg, session=session)  # type: ignore[arg-type]
         scans.append(entries)
-        return iter(entries)
+        return entries
 
     monkeypatch.setattr(
         loading_support_module,
-        "_iter_workspace_reverse_library_consumer_dependency_files",
+        "_workspace_dependency_files",
         counting_scan,
     )
 
@@ -456,7 +517,7 @@ def test_reverse_consumers_prefer_a_dependency_consumer_before_its_dependent(
     _bp, graph = _load(cfg)
 
     assert calls == [("ZConsumer", "AConsumer")]
-    assert list(graph.ast_by_name) == ["Selected", "ZConsumer", "AConsumer"]
+    assert list(graph.view.program_names()) == ["Selected", "ZConsumer", "AConsumer"]
 
 
 def test_discovery_ignores_a_cycle_among_consumers_when_ordering_loads(
@@ -468,15 +529,16 @@ def test_discovery_ignores_a_cycle_among_consumers_when_ordering_loads(
     _write_program(program_dir, "CycleB", deps=("CycleA",))
     cfg = _config(program_dir)
     binding = build_parser_binding(cfg, parser_cache_dir=None)
-    discovery = loading_support_module.discover_reverse_library_consumers(
-        cfg,
-        selected_target="Selected",
-        find_dependency_path_fn=lambda name: find_dependency_path(binding, name),
-        read_dependency_names_fn=lambda path: (
-            list(parser_adapter.read_dependency_names(path)) if path is not None else []
-        ),
-        require_analyzed_targets_fn=require_analyzed_targets,
-    )
+    session = parser_adapter.ProjectLoadSession(binding.roots, binding.parser_mode(), strict=True)
+    try:
+        discovery = loading_support_module.discover_reverse_library_consumers(
+            cfg,
+            selected_target="Selected",
+            session=session,
+            require_analyzed_targets_fn=require_analyzed_targets,
+        )
+    finally:
+        session.close()
 
     assert [name for name, _directory in discovery.load_targets] == ["CycleA", "CycleB"]
 
@@ -503,12 +565,19 @@ def test_cache_manifest_uses_one_shared_companion_index_per_load(
         return real_scan(self, base)
 
     monkeypatch.setattr(CompanionIndex, "_scan", counting_scan)
-
-    files = loading_module.cache_manifest_files(
-        _config(tmp_path),
-        ProjectGraph(source_files=sources),
-        find_dependency_path_fn=lambda _name: None,
-    )
+    cfg = _config(tmp_path)
+    binding = build_parser_binding(cfg, parser_cache_dir=None)
+    session = parser_adapter.ProjectLoadSession(binding.roots, binding.parser_mode(), strict=True)
+    try:
+        plan = session.plan_project(("Alpha", "Beta", "Gamma"))
+        files = loading_module.cache_manifest_files(
+            cfg,
+            project_graph_with_sources(sources),
+            plan=plan,
+            session=session,
+        )
+    finally:
+        session.close()
 
     assert scan_calls == [tmp_path]
     assert sources <= files

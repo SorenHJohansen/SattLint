@@ -32,9 +32,9 @@ from ...reporting.icf_report import (
 from ...resolution import (
     AmbiguousRecordInfo,
     ResolvedModulePath,
-    SemanticSession,
     resolve_module_path,
 )
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_equal, identifier_key
 from ._icf_datatype_resolution import resolve_leaf_datatype, resolve_record_datatype
 from ._icf_file_io import (
@@ -81,16 +81,17 @@ def resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    result = SemanticSession(base_picture).resolve_moduletype(
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        detail = result.outcome.detail or f"Unknown moduletype {moduletype_name!r}"
-        raise ValueError(detail)
-    return result.moduletype
 
 
 _GROUP_SUFFIX_RULES: dict[str, dict[str, tuple[tuple[str, ...], ...]]] = {

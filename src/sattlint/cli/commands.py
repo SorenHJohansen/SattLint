@@ -772,9 +772,11 @@ def _analyzers_text(analyzers: list[AnalyzerInfo]) -> list[str]:
         f"  {'Key':<24} {'Category':<12} {'Severity':<9} Name",
     ]
     for entry in analyzers:
+        name = _label(entry["name"])
+        if entry["slow"]:
+            name = f"{name} (slow)"
         lines.append(
-            f"  {_label(entry['key']):<24} {_label(entry['category']):<12} "
-            f"{_label(entry['severity']):<9} {_label(entry['name'])}"
+            f"  {_label(entry['key']):<24} {_label(entry['category']):<12} {_label(entry['severity']):<9} {name}"
         )
     return lines
 
@@ -1461,13 +1463,30 @@ def command_analyze(args: argparse.Namespace) -> int:
     _attach_baseline(payload, baseline_path, baseline_diff)
     if options.include_parser_diagnostics:
         payload["parser_diagnostics"] = _parser_diagnostics_payload(result)
-    _emit_findings(options.output, payload=payload, findings=findings, text_lines=_analyze_text(payload))
+    text_lines = _analyze_text(payload) if options.output.output_format == "text" else ()
+    _emit_findings(options.output, payload=payload, findings=findings, text_lines=text_lines)
     return _analyze_exit_code(
         findings=findings,
         fail_on=options.fail_on,
         baseline_diff=baseline_diff,
         partial_failures=partial_failures,
     )
+
+
+def command_prewarm(args: argparse.Namespace) -> int:
+    """Populate stale analyzer reports without saving run history."""
+    from ..application import prewarm as prewarm_application  # noqa: PLC0415
+
+    project = _resolve_project(args.project, emit_warnings=False)
+    cfg = effective_project_config(project, quiet=True)
+    keys = _resolve_analyzer_keys(tuple(args.analyzer) or tuple(project.analyzers))
+
+    def emit_line(line: str) -> None:
+        sys.stderr.write(f"{line}\n")
+        sys.stderr.flush()
+
+    ok = prewarm_application.prewarm_project_reports(cfg, keys, emit_output_fn=emit_line)
+    return 0 if ok else 1
 
 
 def command_review(args: argparse.Namespace) -> int:
@@ -1481,6 +1500,7 @@ def command_review(args: argparse.Namespace) -> int:
         ChangeReviewError,
         ChangeReviewNoTargetsError,
         ChangeReviewOutputError,
+        ChangeReviewSourceError,
         run_change_review,
     )
 
@@ -1500,6 +1520,15 @@ def command_review(args: argparse.Namespace) -> int:
         raise CliError(str(exc), code="no_targets", exit_code=2) from exc
     except ChangeReviewOutputError as exc:
         raise CliError(str(exc), code="review_output_dir", exit_code=2) from exc
+    except ChangeReviewSourceError as exc:
+        raise CliError(
+            str(exc),
+            code="review_failed",
+            exit_code=2,
+            details={
+                "failures": [{"target": failure.target, "message": failure.message} for failure in exc.failures],
+            },
+        ) from exc
     except ChangeReviewError as exc:
         raise CliError(str(exc), code="review_failed", exit_code=2) from exc
 
@@ -2475,6 +2504,7 @@ __all__ = [
     "command_baseline_update",
     "command_findings",
     "command_inspect",
+    "command_prewarm",
     "command_project_check",
     "command_project_init",
     "command_project_migrate",

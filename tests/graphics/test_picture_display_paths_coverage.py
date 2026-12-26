@@ -24,6 +24,7 @@ from sattlint.graphics.picture_display_paths import (
 )
 from sattlint.graphics.picture_display_runtime import RuntimeModuleNode, build_runtime_tree
 from sattlint.models.project_graph import ProjectGraph
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 from tests.helpers.picture_display_paths_support import base_picture_with_single_chain, module
 
 
@@ -220,7 +221,7 @@ def test_unknown_program_prefix_without_a_graph_is_missing_program() -> None:
 
 def test_program_prefix_resolves_against_a_loaded_program() -> None:
     other = _picture([module("Panel")], name="Other")
-    graph = ProjectGraph(ast_by_name={"Other": other})
+    graph = project_graph_from_pictures({"Other": other})
 
     resolution = _resolve("OTHER:+Panel", base_picture_with_single_chain(), ("Root",), graph=graph)
 

@@ -162,7 +162,8 @@ Each per-target analyzer runs in selection order:
 
 A report-cache hit reuses the stored report without re-running the analyzer.
 The cache key covers the project cache key, the analyzer key, the analyzer's
-version marker, and the effective analyzer settings.
+version marker, and the effective analyzer settings. The slow marker is not
+part of the key.
 
 ### Diagnostics detail
 
@@ -190,13 +191,14 @@ worker paid for setup the parent had already done. There is no pooled path.
 
 - the graph and analysis context are built once per target and reused by every
   analyzer;
-- analyzers that share work are grouped so the second one reuses what the first
-  published instead of recomputing it (`variables` and `datatype-fields` run
-  adjacent, in that order);
+- analyzers that share work are grouped so later members reuse what earlier
+  members published instead of recomputing it (`variables`, `datatype-fields`,
+  and `same-cycle` run together with `variables` first);
 - the declared analyzer order is the execution order, except that the grouped
-  `variables` and `datatype-fields` pair is hoisted to the first member's
-  position so the second pass reuses the first, and the printed sections and
-  stored run record stay deterministic;
+  `variables`, `datatype-fields`, and `same-cycle` members are hoisted to the
+  first selected member's position in producer order so later passes reuse the
+  earlier work, and the printed sections and stored run record stay
+  deterministic;
 - an analyzer that raises becomes a failure record and the run continues;
 - cancelling interrupts the current analyzer and the next one does not start.
 
@@ -320,7 +322,12 @@ When profiling is enabled through the environment, the pipeline records:
 - graphics timings;
 - per-analyzer durations;
 - analyzer phase timings;
-- the slowest analyzer and slowest phase.
+- the slowest analyzer and slowest phase;
+- manifest, scan, report-cache, parser-cache, and AST decode/freeze counters;
+- stage timings for `sattlint inspect` and `sattlint review`, including load,
+  AST cache decode and freeze, cache manifest, snapshot/query construction,
+  references-off and references-on index builds, query, code model, diff,
+  relevance, and artifact write stages.
 
 Profiling writes a JSONL log under the cache directory and never changes
 analysis results.

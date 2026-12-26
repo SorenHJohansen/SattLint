@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import cached_property
+from typing import cast
 
 from sattlint.parser_api import (
     BasePicture,
     CodeItem,
     FloatLiteral,
+    FrameModule,
     IntLiteral,
     ModuleTypeDef,
     ModuleTypeInstance,
     RecordGraph,
+    RecordType,
     SFCFork,
     SingleModule,
     SLExpression,
@@ -38,6 +42,7 @@ from ._dataflow_common import (
 )
 from ._dataflow_conditions import DataflowConditionMixin
 from ._dataflow_issue_reporting import DataflowIssueReportingMixin
+from ._dataflow_scope_support import resolve_variable_in_scope
 from ._dataflow_state import DataflowStateMixin
 from ._dataflow_traversal import DataflowTraversalMixin
 
@@ -88,6 +93,25 @@ class DataflowAnalyzer(
         self._reported_scan_cycle_implicit_new: set[tuple[tuple[str, ...], str, str]] = set()
         self._mutated_symbols: set[tuple[str, ...]] = set()
         self._unmapped_interface_parameter_ids: set[int] = set()
+        self._scope_children: dict[
+            ScopeContext,
+            tuple[SingleModule | FrameModule | ModuleTypeInstance, ...],
+        ] = {}
+        self._mapped_source_keys_cache: dict[ScopeContext, frozenset[tuple[str, ...]]] = {}
+        self._external_scope_keys_cache: dict[ScopeContext, frozenset[tuple[str, ...]]] = {}
+        self._external_scan_keys_cache: dict[ScopeContext, frozenset[tuple[str, ...]]] = {}
+
+    @cached_property
+    def _resolved_ref_cache(self) -> dict[tuple[ScopeContext, str, str | None], ResolvedRef | None]:
+        return {}
+
+    @cached_property
+    def _state_flag_cache(self) -> dict[int, tuple[Variable, dict[tuple[str, str | None], bool | None]]]:
+        return {}
+
+    @cached_property
+    def _record_type_cache(self) -> dict[tuple[str, str | None], RecordType | None]:
+        return {}
 
     @property
     def issues(self) -> list[Issue]:
@@ -96,23 +120,6 @@ class DataflowAnalyzer(
     @property
     def unavailable_libraries(self) -> set[str]:
         return self._unavailable_libraries
-
-    def build_scope_context(
-        self,
-        variables: list[Variable],
-        *,
-        param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]],
-        module_path: list[str],
-        current_library: str | None,
-        parent_context: ScopeContext | None,
-    ) -> ScopeContext:
-        return self._build_scope_context(
-            variables,
-            param_mappings=param_mappings,
-            module_path=module_path,
-            current_library=current_library,
-            parent_context=parent_context,
-        )
 
     def seed_state(
         self,
@@ -272,8 +279,14 @@ class DataflowAnalyzer(
             requested_state_access = None
         else:
             return None
-        variable, field_path, decl_path, _decl_display_path = context.resolve_variable(full_name)
+        cache_key = (context, full_name, requested_state_access)
+        try:
+            return self._resolved_ref_cache[cache_key]
+        except KeyError:
+            pass
+        variable, field_path, decl_path, _decl_display_path = resolve_variable_in_scope(context, full_name)
         if variable is None:
+            self._resolved_ref_cache[cache_key] = None
             return None
         resolved_state = self._resolve_state_flag(
             variable,
@@ -291,7 +304,7 @@ class DataflowAnalyzer(
         if state_access == "old":
             key = self._old_state_key(symbol_key)
             root_key = self._old_state_key(symbol_root_key)
-        return ResolvedRef(
+        resolved_ref = ResolvedRef(
             key=key,
             root_key=root_key,
             symbol_key=symbol_key,
@@ -301,6 +314,8 @@ class DataflowAnalyzer(
             state_access=state_access,
             is_state_variable=bool(resolved_state),
         )
+        self._resolved_ref_cache[cache_key] = resolved_ref
+        return resolved_ref
 
     def _resolve_state_flag(
         self,
@@ -322,19 +337,34 @@ class DataflowAnalyzer(
         the flag unresolved instead of guessing a layout. The declaration's own
         flag is still known in that case and is returned unchanged.
         """
+        entry = self._state_flag_cache.get(id(variable))
+        if entry is None:
+            flag_cache: dict[tuple[str, str | None], bool | None] = {}
+            self._state_flag_cache[id(variable)] = (variable, flag_cache)
+        else:
+            flag_cache = entry[1]
+        cache_key = (field_path, library)
+        if cache_key in flag_cache:
+            return flag_cache[cache_key]
         resolved_state = getattr(variable, "state", None)
         current_datatype = getattr(variable, "datatype", None)
         for field_name in (segment for segment in field_path.split(".") if segment):
             if current_datatype is None or not isinstance(current_datatype, str):
-                return resolved_state
+                break
             record_graph = getattr(self, "record_graph", None) or getattr(self, "_type_graph", None)
-            record = resolve_record_type(record_graph, current_datatype, library=library)
+            record_key = (current_datatype, library)
+            try:
+                record = self._record_type_cache[record_key]
+            except KeyError:
+                record = cast(RecordType | None, resolve_record_type(record_graph, current_datatype, library=library))
+                self._record_type_cache[record_key] = record
             field = record.field(field_name) if record is not None else None
             if record is None or field is None:
-                return resolved_state
+                break
             current_datatype = field.datatype
             library = record.owner.library
             resolved_state = bool(resolved_state) or bool(field.state)
+        flag_cache[cache_key] = resolved_state
         return resolved_state
 
     def _compare_values(self, left: ScalarValue, operator: str, right: ScalarValue) -> bool | None:
@@ -411,7 +441,7 @@ class DataflowAnalyzer(
         return PENDING_PREFIX + key
 
     def _is_pending_state_key(self, key: tuple[str, ...]) -> bool:
-        return key[: len(PENDING_PREFIX)] == PENDING_PREFIX
+        return bool(key) and key[0] == PENDING_PREFIX[0]
 
     def _expr_text(self, expr: SLExpression | None) -> str:
         return str(_format_expr(expr)).replace("\n", " ").strip()

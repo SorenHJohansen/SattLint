@@ -22,7 +22,13 @@ from sattlint.analyzers.variables import _variables_contracts as variables_contr
 from sattlint.core import call_signatures as call_signatures_module
 from sattlint.parser_api import BasePicture, RecordGraph
 from sattlint.reporting.variables_report import IssueKind
-from sattlint.resolution import AccessKind, CanonicalPath, ScopeContext, expand_leaf_paths_for
+from sattlint.resolution import (
+    AccessKind,
+    CanonicalPath,
+    ContextBuilder,
+    ScopeContext,
+    expand_leaf_paths_for,
+)
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.alias_links import find_all_aliases
 from tests.helpers.variable_access_contract_support import (
@@ -36,9 +42,22 @@ from tests.helpers.variable_test_support import hdr
 from tests.helpers.variable_test_support import ns as _ns
 
 
+def _root_context(*variables: Variable) -> ScopeContext:
+    base_picture = BasePicture(
+        header=hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=list(variables),
+        submodules=[],
+        modulecode=None,
+        moduledef=None,
+    )
+    return ContextBuilder(base_picture).build_for_basepicture()
+
+
 def _unused_parent_context() -> ScopeContext:
     """Supply a parent scope the guarded branch never reads."""
-    return ScopeContext(env={}, param_mappings={}, module_path=["Root"], display_module_path=["Root"])
+    return _root_context()
 
 
 def _type_graph(*records: tuple[str, tuple[tuple[str, ScalarDatatype | str], ...]]) -> RecordGraph:
@@ -126,17 +145,9 @@ def test_variables_access_wrapper_helpers_delegate_and_parse_fields() -> None:
     )
     variable = Variable(name="Demo", datatype=ScalarDatatype.INTEGER)
 
-    def _resolve_variable(full_ref: str) -> tuple[Variable | None, str | None, list[str], None]:
-        if full_ref == "local.field":
-            return (None, None, [], None)
-        return (variable, "field", ["Decl"], None)
-
-    context = _ns(
-        env={identifier_key("Local"): variable},
-        param_mappings={identifier_key("Local"): object()},
-        module_path=["Root"],
-        resolve_variable=_resolve_variable,
-        nearest_declaration_cache={},
+    context = _root_context(
+        Variable(name="Local", datatype=ScalarDatatype.INTEGER),
+        Variable(name="Resolved", datatype=ScalarDatatype.INTEGER),
     )
 
     assert variables_access_impl._canonical_path(helper, ["Root"], variable, "field..leaf") == CanonicalPath(
@@ -477,10 +488,7 @@ def test_variables_access_strict_and_leaf_helpers_cover_remaining_branches() -> 
 def test_variables_access_record_wide_access_and_origin_helpers() -> None:
     variable = Variable(name="Demo", datatype="RecordType")
 
-    def _resolve_missing_variable(*_args: object) -> tuple[None, None, list[str], None]:
-        return (None, None, [], None)
-
-    unresolved_context = _ns(resolve_variable=_resolve_missing_variable)
+    unresolved_context = _root_context()
     helper = _ns(site_stack=["site"])
     with pytest.raises(ValueError):
         variables_access_impl._mark_record_wide_builtin_access(
@@ -493,9 +501,6 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
         )
 
     refs: list[tuple[str, bool]] = []
-
-    def _resolve_present_variable(*_args: object) -> tuple[Variable, None, list[str], None]:
-        return (variable, None, ["Root"], None)
 
     def _strict_record_type(*_args: object, **_kwargs: object) -> str:
         return "RecordType"
@@ -513,7 +518,7 @@ def test_variables_access_record_wide_access_and_origin_helpers() -> None:
     ) -> None:
         refs.append((syntactic_ref, is_ui_read))
 
-    context = _ns(resolve_variable=_resolve_present_variable)
+    context = _root_context(variable)
     original_strict = variables_access_impl._strict_datatype_at_field_prefix
     original_iter = variables_access_impl._iter_leaf_field_paths_strict
     original_mark = variables_access_impl._mark_ref_access
@@ -599,9 +604,6 @@ def test_dataflow_facade_delegates_to_its_implementation() -> None:
     delegate_probe._issues = ["issue"]
     delegate_probe._unavailable_libraries = {"Lib"}
 
-    def _build_scope_context(*args: object, **kwargs: object) -> tuple[str, tuple[object, ...], dict[str, object]]:
-        return ("scope", args, kwargs)
-
     def _seed_state(
         _state: object,
         module_path: list[str],
@@ -640,7 +642,6 @@ def test_dataflow_facade_delegates_to_its_implementation() -> None:
     ) -> bool:
         return True
 
-    delegate_probe._build_scope_context = _build_scope_context
     delegate_probe._seed_state = _seed_state
     delegate_probe._build_single_context = _build_single_context
     delegate_probe._build_typedef_context = _build_typedef_context
@@ -649,16 +650,6 @@ def test_dataflow_facade_delegates_to_its_implementation() -> None:
 
     assert delegate_probe.issues == ["issue"]
     assert delegate_probe.unavailable_libraries == {"Lib"}
-    assert (
-        delegate_probe.build_scope_context(
-            [Variable(name="Param", datatype=ScalarDatatype.INTEGER)],
-            param_mappings={},
-            module_path=["Root"],
-            current_library=None,
-            parent_context=None,
-        )[0]
-        == "scope"
-    )
     assert delegate_probe.seed_state({}, ["Root"], [Variable(name="Local", datatype=ScalarDatatype.INTEGER)]) == {
         ("seeded",): (("Root",), 1)
     }
@@ -674,7 +665,7 @@ def test_dataflow_facade_delegates_to_its_implementation() -> None:
 def test_dataflow_call_side_effects_apply_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     probe: Any = DataflowAnalyzer.__new__(DataflowAnalyzer)
     state = {("seed",): 1}
-    context = _ns(module_path=["Root"])
+    context = _root_context()
     assert probe._apply_call_side_effects(None, [], context, state) is state
 
     def _resolve_no_signature(_name: object) -> None:
@@ -728,7 +719,7 @@ def test_dataflow_call_side_effects_apply_writes(monkeypatch: pytest.MonkeyPatch
 
 def test_dataflow_scalar_helpers_compare_arith_and_labels() -> None:
     write_probe: Any = DataflowAnalyzer.__new__(DataflowAnalyzer)
-    context = _ns(module_path=["Root"])
+    context = _root_context()
     state = {("seed",): 1}
 
     def _resolve_missing_ref(_expr: object, _context: object) -> None:
@@ -739,27 +730,17 @@ def test_dataflow_scalar_helpers_compare_arith_and_labels() -> None:
 
     helper_probe: Any = DataflowAnalyzer.__new__(DataflowAnalyzer)
 
-    def _field(_datatype: object, field_name: str, *, library: object = None) -> object | None:
-        if field_name == "missing":
-            return None
-        return _ns(datatype=None, state=True)
-
-    def _record(_datatype: object, *, library: object = None) -> object | None:
-        if _datatype == "RecordType":
-            return _ns(fields_by_key={identifier_key("leaf"): _field(_datatype, "leaf")}, library=library)
-        return None
-
-    def _resolve_context_variable(full_name: str) -> tuple[Variable | None, str, list[str], None]:
-        if full_name == "Missing":
-            return (None, "", ["Root"], None)
-        return (Variable(name="Value", datatype=ScalarDatatype.INTEGER), "", ["Root"], None)
-
-    helper_probe._type_graph = _ns(field=_field, record=_record)
-
-    missing_context = _ns(
-        module_path=["Root"],
-        resolve_variable=_resolve_context_variable,
+    helper_probe._type_graph = RecordGraph.from_datatypes(
+        [
+            DataType(
+                name="RecordType",
+                description=None,
+                datecode=None,
+                var_list=[Variable(name="Leaf", datatype=ScalarDatatype.INTEGER)],
+            )
+        ]
     )
+    missing_context = _root_context()
     assert helper_probe._resolve_ref({"var_name": 1}, missing_context) is None
     assert helper_probe._resolve_ref({"var_name": "Missing"}, missing_context) is None
     assert helper_probe._resolve_state_flag(_ns(state=False, datatype=None), "leaf") is False
@@ -876,6 +857,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         _raise_missing_typedef,
     )
     missing_typedef_inst = _ns(
+        moduletype_resolution_cache={},
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),
@@ -894,6 +876,7 @@ def test_variables_contracts_cover_guard_branches(monkeypatch: pytest.MonkeyPatc
         _resolve_typedef,
     )
     resolved_inst = _ns(
+        moduletype_resolution_cache={},
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),
@@ -918,6 +901,7 @@ def test_variables_contracts_skip_an_instance_whose_default_resolution_is_missin
 
     inst = _ns(moduletype_name="MissingType", parametermappings=[_ns(target={"var_name": "Required"})])
     unknown_resolver = _ns(
+        moduletype_resolution_cache={},
         _selected_issue_kinds={IssueKind.STRING_MAPPING_MISMATCH},
         bp=_ns(),
         unavailable_libraries=set(),

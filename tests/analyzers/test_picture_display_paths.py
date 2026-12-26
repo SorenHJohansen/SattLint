@@ -27,14 +27,19 @@ from sattlint.graphics.picture_display_paths import (
     resolve_picture_display_path,
 )
 from sattlint.graphics.validation import PictureDisplayPathRow, PictureDisplayRecord
-from sattlint.models.project_graph import ProjectGraph
+from sattlint.models.project_graph import GraphicsAttachments, ProjectGraph
 from tests.helpers.graphics_attachments_support import graph_with_attachments, graphics_attachments
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 from tests.helpers.picture_display_paths_support import (
     base_picture_with_leading_dash_paths,
     base_picture_with_single_chain,
 )
 
 ROOT_PATH_STEP = "0"
+
+
+def _graph_with_attachments(base_picture: BasePicture, attachments: GraphicsAttachments) -> ProjectGraph:
+    return graph_with_attachments(base_picture, attachments)
 
 
 def _varref(name: str) -> VarRef:
@@ -89,6 +94,7 @@ def _string_length_call(name: str) -> FuncCall:
 def _build_operation_path_base_picture() -> BasePicture:
     path_builder = ModuleTypeDef(
         name="PathBuilder",
+        origin_file="Root.s",
         moduleparameters=[
             Variable(name="Prefix", datatype=ScalarDatatype.STRING),
             Variable(name="Name", datatype=ScalarDatatype.IDENTSTRING),
@@ -136,6 +142,7 @@ def _build_operation_path_base_picture() -> BasePicture:
         header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
         name="Root",
         moduledef=ModuleDef(),
+        origin_file="Root.s",
         moduletype_defs=[path_builder],
         submodules=[
             SingleModule(
@@ -217,7 +224,7 @@ def test_picture_display_path_analyzer_reports_unresolved_paths() -> None:
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
     )
 
     assert len(report.issues) == 1
@@ -257,7 +264,7 @@ def test_picture_display_path_analyzer_marks_library_target_findings_as_info() -
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
         analyzed_target_is_library=True,
     )
 
@@ -293,7 +300,7 @@ def test_picture_display_path_analyzer_library_target_reports_intra_library_fail
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
         analyzed_target_is_library=True,
     )
 
@@ -339,7 +346,7 @@ def test_picture_display_path_analyzer_library_target_suppresses_above_base_but_
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
         analyzed_target_is_library=True,
     )
 
@@ -377,7 +384,7 @@ def test_picture_display_path_analyzer_ignores_resolved_paths() -> None:
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
     )
 
     assert report.issues == []
@@ -433,7 +440,7 @@ def test_picture_display_path_analyzer_reports_ambiguous_declaring_module() -> N
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
     )
 
     assert len(report.issues) == 1
@@ -516,7 +523,7 @@ def test_picture_display_path_analyzer_reports_generic_variable_path_candidates(
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
     )
 
     assert len(report.issues) == 1
@@ -553,7 +560,7 @@ def test_picture_display_path_analyzer_reports_unresolved_operationpath_candidat
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
     )
 
     assert len(report.issues) == 1
@@ -591,7 +598,7 @@ def test_picture_display_path_analyzer_reports_above_base_as_distinct_kind() -> 
     report = analyze_picture_display_paths(
         base_picture,
         string_capacities=STANDARD_STRING_CAPACITIES,
-        graph=graph_with_attachments(base_picture, base_picture_attachments),
+        graph=_graph_with_attachments(base_picture, base_picture_attachments),
     )
 
     above_base = [issue for issue in report.issues if issue.kind == "picture_display_paths.above_base"]
@@ -834,10 +841,19 @@ def test_resolve_picture_display_path_keeps_local_moduletype_defs_when_graph_has
         origin_lib="RootLib",
         origin_file="RootLib.s",
     )
-    graph = ProjectGraph(
-        moduletype_defs={
-            ("deplib", "dependencytype", "deplib.s"): dependency_typedef,
-        }
+    dependency_picture = BasePicture(
+        header=ModuleHeader(name="DepLib", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)),
+        name="DepLib",
+        moduledef=ModuleDef(),
+        moduletype_defs=[dependency_typedef],
+        origin_lib="DepLib",
+        origin_file="DepLib.s",
+    )
+    graph = project_graph_from_pictures(
+        {"BasePicture": base_picture, "DepLib": dependency_picture},
+        dependencies={"BasePicture": ("DepLib",)},
+        source_paths={"BasePicture": Path("RootLib.s"), "DepLib": Path("DepLib.s")},
+        libraries={"BasePicture": "RootLib", "DepLib": "DepLib"},
     )
 
     resolution = resolve_picture_display_path(
@@ -1185,7 +1201,7 @@ def test_resolve_picture_display_path_single_dash_plus_climbs_to_parent_module()
 def test_analyzer_reuses_precomputed_picture_display_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
     base_picture = BasePicture(header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 1.0, 1.0)))
     attachments = graphics_attachments(picture_display_diagnostics_computed=True)
-    graph = graph_with_attachments(base_picture, attachments)
+    graph = _graph_with_attachments(base_picture, attachments)
     recomputed: list[bool] = []
 
     def fake_diagnose(*_args: object, **_kwargs: object) -> tuple[object, ...]:
@@ -1262,7 +1278,7 @@ def test_analyzer_resolves_a_path_into_a_nested_private_dependency_type() -> Non
             ),
         ),
     )
-    graph = graph_with_attachments(
+    graph = _graph_with_attachments(
         base_picture,
         graphics_attachments(picture_display_occurrences=(occurrence,)),
     )

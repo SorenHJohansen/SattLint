@@ -19,6 +19,7 @@ class UsageTracker:
         self.record_access_graph = record_access_graph
         self.record_locations = record_locations
         self._variable_usages: dict[int, VariableUsage] = {}
+        self._canonical_path_cache: dict[tuple[int, tuple[str, ...], str], CanonicalPath] = {}
         self.access_graph = AccessGraph()
 
     def get_usage(self, variable: Variable) -> VariableUsage:
@@ -86,10 +87,15 @@ class UsageTracker:
                 usage.mark_written(path)
 
         # Create canonical path locally since it's usage tracking concern
-        segs: list[str] = [*list(decl_module_path), variable.name]
-        if field_path:
-            segs.extend([p for p in field_path.split(".") if p])
-        canonical = CanonicalPath(tuple(segs))
+        normalized_field_path = field_path or ""
+        cache_key = (id(variable), tuple(decl_module_path), normalized_field_path)
+        canonical = self._canonical_path_cache.get(cache_key)
+        if canonical is None:
+            segs: list[str] = [*list(decl_module_path), variable.name]
+            if normalized_field_path:
+                segs.extend([p for p in normalized_field_path.split(".") if p])
+            canonical = CanonicalPath(tuple(segs))
+            self._canonical_path_cache[cache_key] = canonical
 
         self.record_access(
             kind=kind,

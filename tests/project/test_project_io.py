@@ -615,8 +615,7 @@ def test_cache_manifest_tracks_the_icf_directory_for_new_files(tmp_path: Path) -
     files = cache_manifest_files(
         cfg,
         graph,
-        find_dependency_path_fn=lambda _name: None,
-        resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+        plan=None,
     )
 
     assert icf_dir in files

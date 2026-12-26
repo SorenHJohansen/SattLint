@@ -21,8 +21,9 @@ from sattline_parser.models.ast_model import (
 from sattlint.analyzers.variables import VariableIssue, VariablesAnalyzer
 from sattlint.analyzers.variables import _variables_submodules as variables_submodules_module
 from sattlint.analyzers.variables._variables_effect_flow import MappingPropagation
-from sattlint.resolution import ScopeContext
+from sattlint.resolution import ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
+from tests.helpers.variable_test_support import hdr as _hdr
 from tests.helpers.variable_test_support import ns as _ns
 
 
@@ -35,9 +36,86 @@ def _root_origin(*args: object, **kwargs: object) -> bool:
     return True
 
 
-def _unresolved_variable(ref: object) -> tuple[Variable | None, str | None, list[str], list[str]]:
-    """Every variable reference is unresolved."""
-    return (None, None, [], [])
+def _scope_context(
+    *,
+    env: dict[str, Variable] | None = None,
+    module_path: list[str] | None = None,
+    display_module_path: list[str] | None = None,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    parent_context: ScopeContext | None = None,
+) -> ScopeContext:
+    path = list(module_path or ["Root"])
+    display = list(display_module_path or path)
+    variables = list((env or {}).values())
+    if len(path) == 1:
+        base_picture = BasePicture(
+            header=_hdr(path[0]),
+            datatype_defs=[],
+            moduletype_defs=[],
+            localvariables=variables,
+            submodules=[],
+            modulecode=None,
+            moduledef=None,
+        )
+        context = ContextBuilder(base_picture).build_for_basepicture()
+    else:
+        module = SingleModule(
+            header=_hdr(path[-1]),
+            moduledef=None,
+            moduleparameters=[],
+            localvariables=variables,
+            submodules=[],
+            modulecode=None,
+            parametermappings=[],
+        )
+        for name in reversed(path[1:-1]):
+            module = SingleModule(
+                header=_hdr(name),
+                moduledef=None,
+                moduleparameters=[],
+                localvariables=[],
+                submodules=[module],
+                modulecode=None,
+                parametermappings=[],
+            )
+        base_picture = BasePicture(
+            header=_hdr(path[0]),
+            datatype_defs=[],
+            moduletype_defs=[],
+            localvariables=[],
+            submodules=[module],
+            modulecode=None,
+            moduledef=None,
+        )
+        builder = ContextBuilder(base_picture)
+        context = builder.build_for_basepicture()
+        walked_path = [path[0]]
+        current_module: SingleModule | None = module
+        for index, segment in enumerate(path[1:], start=1):
+            if current_module is None:
+                raise RuntimeError("test context module chain is incomplete")
+            walked_path.append(segment)
+            context = builder.build_for_single(
+                current_module,
+                context,
+                list(walked_path),
+                display[: index + 1],
+            )
+            next_module = current_module.submodules[0] if current_module.submodules else None
+            if next_module is not None and not isinstance(next_module, SingleModule):
+                raise RuntimeError("test context module chain contains a non-single module")
+            current_module = next_module
+    return ScopeContext(
+        session=context.session,
+        primary=context._primary,
+        fallback=context._fallback,
+        module_path=path,
+        display_module_path=display,
+        current_library=current_library if current_library is not None else context.current_library,
+        current_file=current_file if current_file is not None else context.current_file,
+        parent_context=parent_context,
+    )
 
 
 class _UsageStub:
@@ -74,7 +152,7 @@ def test_submodule_mapping_and_display_helpers() -> None:
         _ns(limit_to_module_path=["Other"]), ["Root", "Child"]
     )
 
-    parent_context = _ns(display_module_path=["Root"])
+    parent_context = _scope_context(display_module_path=["Root"])
     frame = FrameModule(
         header=ModuleHeader(name="Frame", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
         moduledef=None,
@@ -97,12 +175,10 @@ def test_submodule_mapping_and_display_helpers() -> None:
     ]
 
 
-def test_build_header_context_uses_the_child_fallback_when_the_parent_has_no_session() -> None:
+def test_build_header_context_uses_the_parent_scope_as_fallback() -> None:
     analyzer = VariablesAnalyzer(BasePicture(header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))))
     child_context = analyzer.context_builder.build_for_basepicture()
-    legacy_parent = ScopeContext(
-        env={},
-        param_mappings={},
+    parent_context = _scope_context(
         module_path=["Other"],
         display_module_path=["Other"],
         current_library="ParentLib",
@@ -111,35 +187,19 @@ def test_build_header_context_uses_the_child_fallback_when_the_parent_has_no_ses
 
     context = variables_submodules_module._build_header_context(
         child_context,
-        legacy_parent,
+        parent_context,
         ["Root", "Child"],
         ["Root<BP>", "Child<SM>"],
     )
 
-    assert context._fallback is child_context._fallback
+    assert context._fallback is parent_context._primary
     assert context.current_library == "ParentLib"
     assert context.current_file == "Parent.s"
-    assert context.parent_context is legacy_parent
-
-
-def test_build_header_context_ignores_a_non_scope_parent() -> None:
-    analyzer = VariablesAnalyzer(BasePicture(header=ModuleHeader(name="Root", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))))
-    child_context = analyzer.context_builder.build_for_basepicture()
-
-    context = variables_submodules_module._build_header_context(
-        child_context,
-        object(),
-        ["Root", "Child"],
-        ["Root<BP>", "Child<SM>"],
-    )
-
-    assert context._fallback is child_context._fallback
-    assert context.current_library == child_context.current_library
-    assert context.current_file == child_context.current_file
+    assert context.parent_context is parent_context
 
 
 def test_frame_module_subtree_walks_code_in_the_frame_scope(monkeypatch: pytest.MonkeyPatch) -> None:
-    frame_scope = _ns(name="frame-scope")
+    frame_scope = _scope_context(module_path=["Root", "Frame"], display_module_path=["Root", "Frame"])
     frame_calls: list[tuple[str, object, list[str]]] = []
     frame = FrameModule(
         header=ModuleHeader(name="Frame", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
@@ -243,7 +303,7 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
 
     helper = _ns(
         is_external_typename=_no_external_type,
-        bp=_ns(),
+        bp=_ns(header=_ns(name="Root")),
         unavailable_libraries=set(),
         analyzed_target_is_library=False,
         include_dependency_moduletype_usage=False,
@@ -259,14 +319,28 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
         alias_links=[],
         contexts_by_module_path={},
         moduletype_resolution_cache={},
+        _typedef_issue_scan_usage_already_recorded=False,
+        _dependency_parameter_facts={},
     )
+    neutral_context = _scope_context(
+        env={"signal": dependency_typedef.moduleparameters[0]},
+        module_path=["Root", "Dep"],
+        current_library="AlphaUnitK",
+        current_file="DependencyType.s",
+    )
+    parent_context = _scope_context(current_library="ProjectLib")
+
+    def _walk_dependency_once(*_args: object, **_kwargs: object) -> ScopeContext:
+        return neutral_context
+
+    monkeypatch.setattr(variables_submodules_module, "walk_dependency_typedef_once", _walk_dependency_once)
     monkeypatch.setattr(variables_submodules_module, "resolve_moduletype_def_strict", _resolve_dependency)
     monkeypatch.setattr(variables_submodules_module, "_propagate_mapping_to_parent", _record_propagation)
 
     variables_submodules_module._walk_moduletype_instance_subtree(
         helper,
         child,
-        _ns(current_library="ProjectLib", env={}),
+        parent_context,
         ["Root"],
         ["Root", "Dep"],
         ["Root", "Dep"],
@@ -280,7 +354,7 @@ def test_dependency_mapping_distinguishes_program_and_library_targets(monkeypatc
     variables_submodules_module._walk_moduletype_instance_subtree(
         helper,
         child,
-        _ns(current_library="ProjectLib", env={}),
+        parent_context,
         ["Root"],
         ["Root", "Dep"],
         ["Root", "Dep"],
@@ -352,8 +426,8 @@ def test_walk_submodules_respects_limit_paths(monkeypatch: pytest.MonkeyPatch) -
         submodules=[],
     )
 
-    def _build_frame_context(*args: object, **kwargs: object) -> object:
-        return _ns()
+    def _build_frame_context(*args: object, **kwargs: object) -> ScopeContext:
+        return _scope_context(module_path=["Root", "Frame"], display_module_path=["Root", "Frame"])
 
     def _skip_headers(*args: object, **kwargs: object) -> None:
         skipped_calls.append("headers")
@@ -371,14 +445,15 @@ def test_walk_submodules_respects_limit_paths(monkeypatch: pytest.MonkeyPatch) -
         limit_to_module_path=["Elsewhere"],
         context_builder=_ns(build_for_frame=_build_frame_context),
     )
+    parent_context = _scope_context()
     monkeypatch.setattr(variables_submodules_module, "_walk_submodule_headers", _skip_headers)
     monkeypatch.setattr(variables_submodules_module, "_walk_framemodule_subtree", _skip_frame)
-    variables_submodules_module._walk_submodules(walker, [frame], _ns(display_module_path=["Root"]), ["Root"])
+    variables_submodules_module._walk_submodules(walker, [frame], parent_context, ["Root"])
 
     walker.limit_to_module_path = None
     monkeypatch.setattr(variables_submodules_module, "_walk_submodule_headers", _walk_headers)
     monkeypatch.setattr(variables_submodules_module, "_walk_framemodule_subtree", _walk_frame)
-    variables_submodules_module._walk_submodules(walker, [frame], _ns(display_module_path=["Root"]), ["Root"])
+    variables_submodules_module._walk_submodules(walker, [frame], parent_context, ["Root"])
 
     assert skipped_calls == []
     assert walked_calls == ["headers", "frame"]
@@ -438,16 +513,21 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
     variables_submodules_module._walk_moduletype_instance_subtree(
         helper,
         external_child,
-        _ns(current_library="ProjectLib", env={}),
+        _scope_context(current_library="ProjectLib"),
         ["Root"],
         ["Root", "Ext"],
         ["Root", "Ext"],
     )
 
     alias_links: list[tuple[Variable, Variable, str]] = []
+    single_input = Variable(name="Input", datatype=ScalarDatatype.INTEGER)
 
-    def _build_single_env(*args: object, **kwargs: object) -> object:
-        return _ns(env={"input": Variable(name="Input", datatype=ScalarDatatype.INTEGER)})
+    def _build_single_env(*args: object, **kwargs: object) -> ScopeContext:
+        return _scope_context(
+            env={"input": single_input},
+            module_path=["Root", "Single"],
+            display_module_path=["Root", "Single"],
+        )
 
     def _single_usage(variable: Variable) -> _UsageStub:
         return _UsageStub()
@@ -468,7 +548,7 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
     single = SingleModule(
         header=ModuleHeader(name="Single", invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0)),
         moduledef=None,
-        moduleparameters=[Variable(name="Input", datatype=ScalarDatatype.INTEGER)],
+        moduleparameters=[single_input],
         localvariables=[],
         submodules=[],
         modulecode=None,
@@ -487,7 +567,7 @@ def test_missing_typedef_and_singlemodule_branch_gaps(monkeypatch: pytest.Monkey
     variables_submodules_module._walk_singlemodule_subtree(
         single_helper,
         single,
-        _ns(resolve_variable=_unresolved_variable, env={}),
+        _scope_context(),
         ["Root"],
         ["Root", "Single"],
         ["Root", "Single"],
@@ -524,7 +604,7 @@ def test_moduletype_instance_unknown_to_the_context_builder_is_treated_as_extern
     variables_submodules_module._walk_moduletype_instance_subtree(
         helper,
         child,
-        _ns(current_library=None, env={}),
+        _scope_context(),
         ["Root"],
         ["Root", "Unknown"],
         ["Root", "Unknown"],
@@ -548,8 +628,14 @@ def test_internal_typedef_and_frame_duplication_branch_gaps(monkeypatch: pytest.
     def _no_external_type(name: str) -> bool:
         return False
 
-    def _internal_env(*args: object, **kwargs: object) -> object:
-        return _ns(env={identifier_key("signal"): Variable(name="signal", datatype=ScalarDatatype.INTEGER)})
+    internal_signal = internal_typedef.moduleparameters[0]
+
+    def _internal_env(*args: object, **kwargs: object) -> ScopeContext:
+        return _scope_context(
+            env={identifier_key("signal"): internal_signal},
+            module_path=["Root", "Int"],
+            display_module_path=["Root", "Int"],
+        )
 
     def _resolve_internal(*args: object, **kwargs: object) -> ModuleTypeDef:
         return internal_typedef
@@ -593,7 +679,7 @@ def test_internal_typedef_and_frame_duplication_branch_gaps(monkeypatch: pytest.
     variables_submodules_module._walk_moduletype_instance_subtree(
         internal_helper,
         internal_child,
-        _ns(current_library="ProjectLib", env={}, resolve_variable=_unresolved_variable),
+        _scope_context(current_library="ProjectLib"),
         ["Root"],
         ["Root", "Int"],
         ["Root", "Int"],
@@ -691,7 +777,7 @@ def test_missing_typedef_resolution_is_cached_for_the_next_instance(monkeypatch:
             )
         ],
     )
-    parent_context = _ns(current_library="ProjectLib", current_file="Root.s", env={})
+    parent_context = _scope_context(current_library="ProjectLib", current_file="Root.s")
     variables_submodules_module._walk_moduletype_instance_subtree(
         helper,
         child,

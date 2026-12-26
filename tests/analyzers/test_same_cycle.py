@@ -33,10 +33,14 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import Assignment, SLExpression, VarRef
 from sattline_parser.models.tails import VarTail
 
-from sattlint.analyzers.framework import AnalysisContext
+from sattlint.analyzers.framework import AnalysisContext, build_analysis_context
 from sattlint.analyzers.registry import get_default_analyzers, get_selectable_analyzer_keys
-from sattlint.analyzers.same_cycle import analyze_same_cycle
+from sattlint.analyzers.same_cycle import SameCycleAnalyzer, analyze_same_cycle
 from sattlint.analyzers.same_cycle import run as run_same_cycle
+from sattlint.analyzers.shared import dependency_moduletype_usage as dependency_usage_module
+from sattlint.analyzers.variables import analyze_variables
+from sattlint.models.project_graph import ProjectGraph
+from sattlint.parser_api import ModuleContract, ProjectIndex, SattLineProgram, SattLineProject
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -725,6 +729,101 @@ def test_selected_issue_kinds_narrow_the_collected_hazards() -> None:
     assert unrelated == []
 
 
+def test_same_cycle_ignores_parallel_nodes_inside_equations() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Output", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            equationblocks=[_eq("WriteEq", [_assign("Shared", 1), _assign("Output", _varref("Shared"))])],
+            sequences=[],
+        ),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_same_cycle_skips_standalone_steps_and_transitions_outside_parallel_branches() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Output", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        _step("Solo", [_assign("Shared", 1), _assign("Output", _varref("Shared"))]),
+                        SFCTransition(name="Gate", condition=_varref("Shared")),
+                        SFCAlternative(branches=[[_step("AltSolo", [_assign("Output", 2)])]]),
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_same_cycle_ignores_empty_and_unresolved_references_inside_a_parallel_branch() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[
+            Variable(name="Shared", datatype=ScalarDatatype.INTEGER),
+            Variable(name="Sink", datatype=ScalarDatatype.INTEGER),
+        ],
+        modulecode=ModuleCode(
+            sequences=[
+                _sequence(
+                    [
+                        SFCParallel(
+                            branches=[
+                                [
+                                    _step(
+                                        "Noise",
+                                        [
+                                            Assignment(target=_varref("Sink"), value=VarRef(name="")),
+                                            _assign("Sink", _varref(".Ghost")),
+                                        ],
+                                    )
+                                ],
+                                [_step("Writer", [_assign("Shared", 1)])],
+                            ]
+                        )
+                    ]
+                )
+            ],
+            equationblocks=[],
+        ),
+    )
+
+    assert analyze_same_cycle(bp).issues == []
+
+
+def test_same_cycle_marks_basename_tails_inside_a_parallel_branch() -> None:
+    bp = BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="Shared", datatype=ScalarDatatype.INTEGER)],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+    )
+    analyzer = SameCycleAnalyzer(bp)
+    context = analyzer.context_builder.build_for_basepicture()
+    analyzer._contexts_by_module_path[("Root",)] = context
+    parallel_key = (("Root",), "Seq", 1)
+    analyzer._parallel_stack.append((parallel_key, 0))
+
+    analyzer._mark_var_by_basename(None, context.env, ["Root"])
+    analyzer._mark_var_by_basename("Shared", context.env, ["Root"])
+    analyzer._mark_var_by_basename("Missing", context.env, ["Root"])
+
+    events = analyzer._parallel_events[parallel_key][0]
+    assert [str(event.canonical_path) for event in events] == ["Root.Shared"]
+
+
 def test_same_cycle_skips_a_picture_without_module_code() -> None:
     bp = BasePicture(header=_hdr("Root"), modulecode=None)
 
@@ -738,3 +837,129 @@ def test_registry_runner_returns_the_same_cycle_report() -> None:
 
     assert report.name == "Root"
     assert report.issues == []
+
+
+def _dependency_same_cycle_picture() -> BasePicture:
+    dependency = ModuleTypeDef(
+        name="Dependency",
+        moduleparameters=[Variable(name="Out", datatype=ScalarDatatype.INTEGER)],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=ModuleCode(equationblocks=[_eq("Write", [_assign("Out", 1)])], sequences=[]),
+        origin_file="Dep.s",
+        origin_lib="DepLib",
+    )
+    return BasePicture(
+        header=_hdr("Root"),
+        localvariables=[Variable(name="Target", datatype=ScalarDatatype.INTEGER)],
+        moduletype_defs=[dependency],
+        submodules=[
+            ModuleTypeInstance(
+                header=_hdr(f"Dep{index}"),
+                moduletype_name="Dependency",
+                parametermappings=[
+                    ParameterMapping(
+                        target=_varref("Out"),
+                        source_type=MappingSource.VARIABLE,
+                        is_duration=False,
+                        is_source_global=False,
+                        source=_varref("Target"),
+                    )
+                ],
+            )
+            for index in range(2)
+        ],
+        modulecode=ModuleCode(equationblocks=[], sequences=[]),
+        origin_file="Root.s",
+        origin_lib="RootLib",
+    )
+
+
+def test_same_cycle_forwards_graph_and_uses_one_parser_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bp = _dependency_same_cycle_picture()
+    graph = ProjectGraph(
+        project=SattLineProject.from_programs({"Root": SattLineProgram(name="Root", code=bp, library=bp.origin_lib)})
+    )
+
+    def _forbidden_semantic_session(*args: object, **kwargs: object) -> object:
+        raise AssertionError("same-cycle must reuse the shared parser session")
+
+    monkeypatch.setattr(dependency_usage_module, "SemanticSession", _forbidden_semantic_session)
+
+    analyzer = SameCycleAnalyzer(bp, graph=graph)
+    assert analyzer.context_builder.session is not None
+    assert analyzer.context_builder.session.graph is graph
+
+    report = analyzer.run()
+
+    assert report.issues == []
+
+
+def test_same_cycle_caches_dependency_contract_across_instances(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bp = _dependency_same_cycle_picture()
+    graph = ProjectGraph(
+        project=SattLineProject.from_programs({"Root": SattLineProgram(name="Root", code=bp, library=bp.origin_lib)})
+    )
+    calls: list[object] = []
+    original_contract = dependency_usage_module.module_contract
+
+    def spy_contract(
+        project: SattLineProject | ProjectIndex,
+        *,
+        unit: str,
+        module_path: str | None = None,
+    ) -> ModuleContract:
+        calls.append(module_path)
+        return original_contract(project, unit=unit, module_path=module_path)
+
+    monkeypatch.setattr(dependency_usage_module, "module_contract", spy_contract)
+
+    analyzer = SameCycleAnalyzer(bp, graph=graph)
+    report = analyzer.run()
+
+    # Dependency instances outside a parallel branch contribute no cycle events,
+    # so their parameter contracts are never built.
+    assert report.issues == []
+    assert calls == []
+
+    dependency = bp.moduletype_defs[0]
+    instances = cast("list[ModuleTypeInstance]", bp.submodules)
+    root_context = analyzer.context_builder.build_for_basepicture()
+    analyzer._record_dependency_mapping_accesses(instances[0], dependency, root_context, ["Root", "Dep0"])
+    assert calls == []
+
+    parallel_key = (("Root",), "Seq", 1)
+    analyzer._parallel_stack.append((parallel_key, 0))
+    analyzer._record_dependency_mapping_accesses(instances[0], dependency, root_context, ["Root", "Dep0"])
+    analyzer._record_dependency_mapping_accesses(instances[1], dependency, root_context, ["Root", "Dep1"])
+    assert calls == ["TypeDef:Dependency"]
+    assert [str(event.canonical_path) for event in analyzer._parallel_events[parallel_key][0]] == [
+        "Root.Target",
+        "Root.Target",
+    ]
+
+
+def test_same_cycle_reuses_published_variable_usage_without_recomputing_contracts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bp = _dependency_same_cycle_picture()
+    context = build_analysis_context(bp, create_shared_artifacts=True)
+    analyze_variables(bp, analysis_context=context)
+    shared = context.shared_artifacts
+    assert shared is not None
+    assert shared.counters.variable_foundation_builds == 1
+
+    def _forbidden_contract(*args: object, **kwargs: object) -> object:
+        raise AssertionError("published variable usage must replace contract extraction")
+
+    monkeypatch.setattr(dependency_usage_module, "module_contract", _forbidden_contract)
+
+    report = SameCycleAnalyzer(bp, shared_artifacts=shared, graph=context.graph).run()
+
+    assert report.issues == []
+    assert shared.counters.variable_foundation_builds == 1

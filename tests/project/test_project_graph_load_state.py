@@ -1,17 +1,17 @@
 """Ownership of the load bookkeeping a project graph carries.
 
 Timings, diagnostics, and cache provenance are separate mutable values, so a
-reader can address one without the others. These tests pin that ownership and
-the compatibility path for a graph pickled before the values were grouped.
+reader can address one without the others. The graph carries only SattLint's
+analysis state; parser-owned facts live on the attached parser project.
 """
 
 from __future__ import annotations
 
-import pickle
 from pathlib import Path
 
 from sattlint.models.project_graph import ProjectFailure, ProjectGraph
-from sattlint.parser_api import SattLineProject
+from sattlint.utils.casefolding import unit_key
+from tests.helpers.parser_project_graph import blank_picture, project_graph_from_pictures
 
 
 def test_the_graph_owns_three_separate_load_values() -> None:
@@ -111,102 +111,17 @@ def test_cache_provenance_is_its_own_value() -> None:
     assert graph.diagnostics.missing == []
 
 
-def test_a_graph_pickled_with_flat_load_state_restores_into_the_owned_values() -> None:
-    state: dict[str, object] = {
-        "ast_by_name": {},
-        "load_stage_timings": {"index": 0.25},
-        "load_stage_timings_by_program": {"Target": {"index": 0.25}},
-        "graphics_load_timings": {"attach_graphics": 0.5},
-        "graphics_load_timings_by_program": {"Target": {"attach_graphics": 0.5}},
-        "missing": ["missing"],
-        "warnings": ["warning"],
-        "failures": {"A": ProjectFailure(name="A", message="failed")},
-        "unavailable_libraries": {"MISSINGLIB"},
-        "suppressed_diagnostics": {"UNKNOWN_DATATYPE_NAME": 2},
-        "root_diagnostics": {"DUPLICATE_VARIABLE_NAME": 1},
-        "analysis_cache_key": "project-key",
-        "analysis_manifest_files": frozenset({Path("programs/Target.s")}),
-        "loaded_from_cache": True,
-    }
+def test_the_graph_attaches_the_parser_project_as_its_primary_model() -> None:
+    graph = project_graph_from_pictures({"Target": blank_picture("Target")})
 
-    original_keys = set(state)
-    restored = ProjectGraph.__new__(ProjectGraph)
-    restored.__setstate__(state)
-
-    assert set(state) == original_keys
-    assert restored.timings.load_stage_timings == {"index": 0.25}
-    assert restored.timings.load_stage_timings_by_program == {"Target": {"index": 0.25}}
-    assert restored.timings.graphics_load_timings == {"attach_graphics": 0.5}
-    assert restored.timings.graphics_load_timings_by_program == {"Target": {"attach_graphics": 0.5}}
-    assert restored.diagnostics.missing == ["missing"]
-    assert restored.diagnostics.warnings == ["warning"]
-    assert restored.diagnostics.failures == {"A": ProjectFailure(name="A", message="failed")}
-    assert restored.diagnostics.unavailable_libraries == {"MISSINGLIB"}
-    assert restored.diagnostics.suppressed_diagnostics == {"UNKNOWN_DATATYPE_NAME": 2}
-    assert restored.diagnostics.suppressed_diagnostic_details == ()
-    assert restored.diagnostics.root_diagnostics == {"DUPLICATE_VARIABLE_NAME": 1}
-    assert restored.cache_provenance.analysis_cache_key == "project-key"
-    assert restored.cache_provenance.analysis_manifest_files == frozenset({Path("programs/Target.s")})
-    assert restored.cache_provenance.loaded_from_cache is True
-    assert "load_stage_timings" not in vars(restored)
-    assert "analysis_cache_key" not in vars(restored)
+    assert graph.project.get("Target").name == "Target"
+    assert graph.view.program_names() == ("Target",)
 
 
-def test_a_flat_state_with_wrong_value_shapes_restores_to_empty_load_state() -> None:
-    state: dict[str, object] = {
-        "ast_by_name": {},
-        "load_stage_timings": "not a map",
-        "load_stage_timings_by_program": ["not", "a", "map"],
-        "graphics_load_timings": 7,
-        "graphics_load_timings_by_program": 7,
-        "missing": "not a list",
-        "warnings": ("not", "a", "list"),
-        "failures": ["not", "a", "map"],
-        "unavailable_libraries": ["NOT", "A", "SET"],
-        "suppressed_diagnostics": "not a map",
-        "root_diagnostics": 7,
-        "analysis_cache_key": 7,
-        "analysis_manifest_files": ["not", "a", "set"],
-        "loaded_from_cache": "yes",
-    }
+def test_the_view_hides_a_failed_unit_without_removing_the_parser_program() -> None:
+    graph = project_graph_from_pictures({"Target": blank_picture("Target")})
+    graph.diagnostics.record_failure(ProjectFailure(name="Target", message="Target could not be prepared"))
 
-    restored = ProjectGraph.__new__(ProjectGraph)
-    restored.__setstate__(state)
-
-    assert restored.timings.load_stage_timings == {}
-    assert restored.timings.load_stage_timings_by_program == {}
-    assert restored.timings.graphics_load_timings == {}
-    assert restored.timings.graphics_load_timings_by_program == {}
-    assert restored.diagnostics.missing == []
-    assert restored.diagnostics.warnings == []
-    assert restored.diagnostics.failures == {}
-    assert restored.diagnostics.unavailable_libraries == set()
-    assert restored.diagnostics.suppressed_diagnostics == {}
-    assert restored.diagnostics.root_diagnostics == {}
-    assert restored.cache_provenance.analysis_cache_key is None
-    assert restored.cache_provenance.analysis_manifest_files == frozenset()
-    assert restored.cache_provenance.loaded_from_cache is False
-
-
-def test_a_round_trip_pickle_keeps_the_owned_values() -> None:
-    graph = ProjectGraph()
-    graph.timings.load_stage_timings["index"] = 0.25
-    graph.diagnostics.missing.append("missing")
-    graph.cache_provenance.loaded_from_cache = True
-
-    restored = pickle.loads(pickle.dumps(graph))
-
-    assert restored.timings.load_stage_timings == {"index": 0.25}
-    assert restored.diagnostics.missing == ["missing"]
-    assert restored.cache_provenance.loaded_from_cache is True
-
-
-def test_a_live_parser_project_is_never_pickled_with_the_graph() -> None:
-    graph = ProjectGraph()
-    project = SattLineProject.from_programs({})
-    graph.parser_project = project
-
-    restored = pickle.loads(pickle.dumps(graph))
-
-    assert graph.parser_project is project
-    assert restored.parser_project is None
+    assert graph.project.get("Target") is not None
+    assert graph.view.program_for("Target") is None
+    assert unit_key("Target") in graph.diagnostics.failures

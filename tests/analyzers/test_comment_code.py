@@ -8,7 +8,6 @@ import pytest
 from sattlint.analyzers import comment_code as comment_code_module
 from sattlint.analyzers.comment_code import _comment_module_paths, analyze_comment_code_files
 from sattlint.analyzers.framework import AnalysisContext
-from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import (
     BasePicture,
     CodeComment,
@@ -24,6 +23,7 @@ from sattlint.parser_api import (
 from sattlint.utils import text_processing
 from sattlint.utils.casefolding import identifier_key
 from sattlint.utils.text_processing import find_comments_with_code
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 from tests.helpers.source_encoding import encode_coded_stream
 
 
@@ -171,12 +171,13 @@ def test_source_base_picture_prefers_unmerged_target_ast() -> None:
         moduletype_defs=[ModuleTypeDef(name="Dependency")],
         submodules=[],
     )
+    graph = project_graph_from_pictures({"Program": target})
     context = AnalysisContext(
         base_picture=merged,
-        graph=ProjectGraph(ast_by_name={"Program": target}),
+        graph=graph,
     )
 
-    assert comment_code_module._source_base_picture(context) is target
+    assert comment_code_module._source_base_picture(context) is graph.program_for("Program")
 
 
 def test_source_base_picture_resolves_a_unit_whose_header_name_differs() -> None:
@@ -198,12 +199,13 @@ def test_source_base_picture_resolves_a_unit_whose_header_name_differs() -> None
         moduletype_defs=[ModuleTypeDef(name="Dependency")],
         submodules=[],
     )
+    graph = project_graph_from_pictures({"Alpha": target})
     context = AnalysisContext(
         base_picture=merged,
-        graph=ProjectGraph(ast_by_name={"Alpha": target}),
+        graph=graph,
     )
 
-    assert comment_code_module._source_base_picture(context) is target
+    assert comment_code_module._source_base_picture(context) is graph.program_for("Alpha")
 
 
 def test_source_base_picture_does_not_follow_a_header_name_to_another_unit() -> None:
@@ -234,12 +236,13 @@ def test_source_base_picture_does_not_follow_a_header_name_to_another_unit() -> 
         moduletype_defs=[ModuleTypeDef(name="Dependency")],
         submodules=[],
     )
+    graph = project_graph_from_pictures({"Alpha": alpha, "Beta": beta})
     context = AnalysisContext(
         base_picture=merged,
-        graph=ProjectGraph(ast_by_name={"Alpha": alpha, "Beta": beta}),
+        graph=graph,
     )
 
-    assert comment_code_module._source_base_picture(context) is alpha
+    assert comment_code_module._source_base_picture(context) is graph.program_for("Alpha")
 
 
 def test_comment_code_analysis_prefers_supplied_ast_module_paths(tmp_path: Path):

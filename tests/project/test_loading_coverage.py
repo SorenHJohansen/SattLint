@@ -30,8 +30,9 @@ from sattlint.project import loading as loading_module
 from sattlint.project.loader_config import build_parser_binding
 from sattlint.project.parser_adapter import ParserProjectBinding
 from sattlint.utils.casefolding import unit_key
-from tests.helpers import AnalysisGraphStub, NamedObject, named_object
+from tests.helpers import AnalysisGraphStub, named_object
 from tests.helpers.graphics_attachments_support import graphics_attachments
+from tests.helpers.parser_project_graph import blank_picture, project_graph_from_pictures, project_graph_with_sources
 
 _PROGRAM = """"Syntax version 2.23, date: 2026-02-02-11:05:04.749 N"
 "Original file date: ---"
@@ -90,12 +91,7 @@ def _config_with_analysis(cfg: ConfigDict, **analysis: object) -> ConfigDict:
 
 def _source_snapshot(cfg: ConfigDict) -> loading_module._SourceSizeSnapshot:
     """The stat snapshot the preflight accepts, exposed for the test's assertion."""
-    return loading_module._source_size_snapshot(
-        loading_module._configured_source_roots(cfg),
-        loading_module._source_suffixes(cfg),
-        loading_module.source_byte_limit(cfg),
-        loading_module.project_byte_limit(cfg),
-    )
+    return loading_module._source_size_snapshot(cfg)
 
 
 def _write_project(root: Path, targets: Sequence[str]) -> None:
@@ -489,10 +485,11 @@ def test_a_file_that_cannot_be_stat_ed_is_not_counted(monkeypatch: pytest.Monkey
 
     loading_module.validate_target_inputs(cfg, target_name="Small", target_names=["Small"])
 
-    # The unstattable file is skipped; only the readable source is charged.
+    # The parser owns the root inventory; a file it cannot stat makes that root
+    # unreadable, and the loader reports the root failure when it runs.
     snapshot = _source_snapshot(cfg)
-    assert snapshot.file_count == 1
-    assert snapshot.total_bytes == 1
+    assert snapshot.file_count == 0
+    assert snapshot.total_bytes == 0
 
 
 def test_a_directory_named_like_source_is_not_counted(tmp_path: Path) -> None:
@@ -638,7 +635,7 @@ def test_target_classification_treats_a_discovery_error_as_unknown(
 
 
 def test_the_single_matching_origin_file_identifies_the_target() -> None:
-    graph = ProjectGraph(source_files={Path("libs/Shared.s"), Path("programs/Other.s")})
+    graph = project_graph_with_sources([Path("libs/Shared.s"), Path("programs/Other.s")])
     project_bp = _picture(origin_file="Shared.s")
 
     paths = loading_module.source_paths_for_current_target(
@@ -689,8 +686,7 @@ def _picture_display_record(raw_text: str) -> PictureDisplayRecord:
 
 
 def _graph_with_asset(source_path: Path, raw_text: str) -> ProjectGraph:
-    graph = ProjectGraph()
-    graph.record_root_origin("Target", source_path=source_path, library_name="graphics")
+    graph = project_graph_with_sources([source_path], libraries={source_path: "graphics"})
     graph.graphics_attachments["Target"] = graphics_attachments(
         file_name=source_path.with_suffix(".g").name,
         picture_display_records=(_picture_display_record(raw_text),),
@@ -702,8 +698,7 @@ def _manifest_for(graph: ProjectGraph, cfg: ConfigDict | None = None) -> set[Pat
     return loading_module.cache_manifest_files(
         cfg or _partial_config(mode="draft"),
         graph,
-        find_dependency_path_fn=lambda _name: None,
-        resolve_graphics_companion_path_fn=lambda *_args, **_kwargs: None,
+        plan=None,
     )
 
 
@@ -773,7 +768,7 @@ def test_visiting_an_empty_consumer_list_changes_nothing(monkeypatch: pytest.Mon
     loads: list[object] = []
     monkeypatch.setattr(loading_module, "load_parser_project", lambda *_args, **_kwargs: loads.append(object()))
 
-    loading_module._visit_targets_into_graph(_unused_binding(), graph, [], lib_names={})
+    loading_module._visit_targets_into_graph(_unused_binding(), graph, [])
 
     assert loads == []
     assert graph.diagnostics.failures == {}
@@ -790,7 +785,7 @@ def test_a_consumer_missing_from_the_batch_result_is_recorded(
     monkeypatch.setattr(loading_module, "load_parser_project", failing_load)
     monkeypatch.setattr(loading_module, "load_parser_projects", lambda *_args: {})
 
-    loading_module._visit_targets_into_graph(_unused_binding(), graph, [("ConsumerA", None)], lib_names={})
+    loading_module._visit_targets_into_graph(_unused_binding(), graph, [("ConsumerA", None)])
 
     failure = graph.diagnostics.failures[unit_key("ConsumerA")]
     assert failure.name == "ConsumerA"
@@ -820,16 +815,25 @@ def _load_project(cfg: ConfigDict, target_name: str = "TargetA") -> tuple[BasePi
 
 def test_a_merged_project_view_adopts_the_resolved_origin_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = _project_config(tmp_path, ["TargetA"])
-    root_bp = named_object("TargetA", origin_file="Stale.s", origin_lib="stale")
-    graph = AnalysisGraphStub(ast_by_name={"TargetA": root_bp}, source_files={Path("libs/TargetA.s")})
-    graph.record_root_origin("TargetA", source_path=Path("libs/TargetA.s"), library_name="libs")
+    root_bp = _picture("Stale", origin_file="Stale.s")
+    root_bp = type(root_bp)(
+        header=root_bp.header,
+        origin_file="Stale.s",
+        origin_lib="stale",
+        modulecode=None,
+        moduledef=None,
+    )
+    graph = project_graph_from_pictures(
+        {"TargetA": root_bp},
+        source_paths={"TargetA": Path("libs/TargetA.s")},
+        libraries={"TargetA": "libs"},
+    )
     _stub_project_load(monkeypatch, graph)
-    monkeypatch.setattr(loading_module, "merge_project_basepicture", lambda bp, _graph: bp)
 
     project_bp, returned = _load_project(cfg)
 
     assert returned is graph
-    assert isinstance(project_bp, NamedObject)
+    assert isinstance(project_bp, BasePicture)
     assert project_bp.origin_file == "TargetA.s"
     assert project_bp.origin_lib == "libs"
 
@@ -849,7 +853,7 @@ def test_an_empty_program_batch_returns_an_empty_graph() -> None:
 
     assert asts == {}
     assert isinstance(graph, ProjectGraph)
-    assert graph.ast_by_name == {}
+    assert graph.view.program_names() == ()
 
 
 def _stub_program_batch(
@@ -890,15 +894,18 @@ def test_an_incomplete_batch_is_returned_without_analysis_cache_metadata(
 
 def test_a_complete_batch_carries_report_cache_metadata(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     graph = AnalysisGraphStub(ast_by_name={"First": named_object("First"), "Second": named_object("Second")})
+    source = tmp_path / "First.s"
+    source.write_text("x := 1;", encoding="utf-8")
     _stub_program_batch(monkeypatch, graph, cache_dir=tmp_path / "cache")
-    monkeypatch.setattr(loading_module, "cache_manifest_files", lambda *_args, **_kwargs: {Path("First.s")})
+    monkeypatch.setattr(loading_module, "cache_manifest_files", lambda *_args, **_kwargs: {source})
 
     asts, returned = loading_module.load_program_asts(_project_config(tmp_path, []), ["First", "Second"])
 
     assert set(asts) == {"First", "Second"}
     assert returned is graph
     assert returned.cache_provenance.analysis_cache_key is not None
-    assert returned.cache_provenance.analysis_manifest_files == frozenset({Path("First.s")})
+    assert returned.cache_provenance.analysis_manifest_files == frozenset({source})
+    assert returned.cache_provenance.analysis_manifest_snapshot is not None
 
 
 def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> None:
@@ -909,7 +916,7 @@ def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> Non
         loaded.append("load")
         return _picture(), ProjectGraph()
 
-    result = loading_module.ensure_ast_cache(
+    result = loading_module.refresh_ast_cache(
         _project_config(tmp_path, ["TargetA"]),
         get_analyzed_targets_fn=lambda _cfg: ["TargetA"],
         load_project_fn=load_project_fn,
@@ -924,7 +931,18 @@ def test_an_unavailable_cache_directory_skips_the_refresh(tmp_path: Path) -> Non
 
 def test_several_matching_origin_files_fall_through_to_the_target_name() -> None:
     """Several files with the origin name are ambiguous, so the target name wins."""
-    graph = ProjectGraph(source_files={Path("libs/Shared.s"), Path("other/Shared.s"), Path("programs/TargetA.s")})
+    graph = project_graph_from_pictures(
+        {
+            "SharedA": blank_picture("SharedA"),
+            "SharedB": blank_picture("SharedB"),
+            "Alpha": blank_picture("Alpha"),
+        },
+        source_paths={
+            "SharedA": Path("libs/Shared.s"),
+            "SharedB": Path("other/Shared.s"),
+            "Alpha": Path("programs/TargetA.s"),
+        },
+    )
     project_bp = _picture(origin_file="Shared.s")
 
     paths = loading_module.source_paths_for_current_target(
@@ -951,4 +969,4 @@ def test_a_loaded_picture_reports_its_graph_unit_name(tmp_path: Path) -> None:
         unit_equal_fn=lambda left, right: unit_key(left) == unit_key(right),
         unit_key_fn=unit_key,
     )
-    assert paths == set(graph.source_files)
+    assert paths == graph.view.source_files()

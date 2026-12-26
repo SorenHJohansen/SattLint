@@ -1,8 +1,8 @@
 """Warning sink shared by the project loader and the graphics attachment seam.
 
-Both ``project`` and ``graphics`` may record a warning against a loaded
-``ProjectGraph``. The sink lives here, below both layers, instead of in the
-project loader package so neither layer has to reach the other.
+Both ``project`` and ``graphics`` may record a warning against the SattLint
+``ProjectGraph`` analysis state. The sink lives here, below both layers, instead
+of in the project loader package so neither layer has to reach the other.
 """
 
 from __future__ import annotations

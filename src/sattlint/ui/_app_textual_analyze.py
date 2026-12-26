@@ -111,6 +111,7 @@ class _AnalyzerItem:
     category: str
     scope: str = "per-target"
     source: str = "Built-in analyzer"
+    slow: bool = False
 
 
 #: Fallback for the run-result collections the Analyze view reads by duck
@@ -213,7 +214,7 @@ class _AnalyzeHost(_QueryHost, Protocol):
         cancellation: AnalysisCancellation | None = None,
     ) -> None: ...
     def _persist_analyzer_selection(self) -> bool: ...
-    def _persist_project(self, *, report_errors: bool = True) -> bool: ...
+    def _persist_project(self, *, report_errors: bool = True, schedule_prewarm: bool = True) -> bool: ...
     def _finish_analysis_run(self, result: object) -> None: ...
     def _refresh_analysis_duration_model(self) -> None: ...
     def _request_results_run_selection(self, run_id: str) -> None: ...
@@ -294,13 +295,14 @@ def _available_analyzer_items(self: _AnalyzeHost) -> tuple[_AnalyzerItem, ...]:
         description = _stringify_value(getattr(raw, "description", "")).strip()
         category = _stringify_value(getattr(raw, "category", "")).strip() or "correctness"
         scope = _stringify_value(getattr(raw, "scope", "")).strip() or "per-target"
+        slow = getattr(raw, "slow", False) is True
         plugin = getattr(raw, "plugin", None)
         source = "Built-in analyzer"
         if plugin is not None:
             distribution = _stringify_value(getattr(plugin, "distribution", "")).strip()
             version = _stringify_value(getattr(plugin, "version", "")).strip()
             source = f"Plugin ({distribution} {version})".strip()
-        items.append(_AnalyzerItem(key, name, description, category, scope, source))
+        items.append(_AnalyzerItem(key, name, description, category, scope, source, slow))
     return tuple(items)
 
 
@@ -414,12 +416,19 @@ def _sync_analyze_selection_from_selection_list(self: _AnalyzeHost, selection_li
     return True
 
 
+def _analyzer_option_label(item: _AnalyzerItem) -> str:
+    return f"{item.label} (slow)" if item.slow else item.label
+
+
 def _update_analyze_selection_list(
     self: _AnalyzeHost,
     selection_list: _AnalyzerSelectionList,
     items: tuple[_AnalyzerItem, ...],
 ) -> None:
-    options = [(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items]
+    options = [
+        (_analyzer_option_label(item), item.entry_id, item.entry_id in self._analyze_selected_entry_ids)
+        for item in items
+    ]
     desired_selected = {item.entry_id for item in items if item.entry_id in self._analyze_selected_entry_ids}
     if _ANALYZE_OPTIONS_CACHE.get(selection_list) == options and set(selection_list.selected) == desired_selected:
         # The visible list did not change, so leave its scroll position alone.
@@ -495,7 +504,10 @@ def _refresh_analyze_list(self: _AnalyzeHost) -> None:
             if section.description:
                 container.mount(_CompatStatic(section.description, classes="analyze-section-note"))
             selection_list = _AnalyzerSelectionList(
-                *[(item.label, item.entry_id, item.entry_id in self._analyze_selected_entry_ids) for item in items],
+                *[
+                    (_analyzer_option_label(item), item.entry_id, item.entry_id in self._analyze_selected_entry_ids)
+                    for item in items
+                ],
                 id=expected_list_id,
                 classes="analyze-list",
             )
@@ -531,6 +543,9 @@ def _analyzer_detail_renderable(self: _AnalyzeHost, item: _AnalyzerItem | None) 
         text.append_text(_label_value_renderable("Category", item.category))
     text.append("\n")
     text.append_text(_label_value_renderable("Scope", item.scope))
+    if item.slow:
+        text.append("\n")
+        text.append_text(_label_value_renderable("Slow", "yes"))
     text.append("\n")
     text.append_text(_label_value_renderable("Source", item.source))
     if description:

@@ -18,9 +18,10 @@ from sattlint.parser_api import (
 
 from ...core.call_signatures import resolve_call_signature
 from ...core.string_inference import BlockKind, iter_statement_sites
-from ...resolution import ScopeContext
+from ...resolution import ContextBuilder, ScopeContext
 from ...utils.casefolding import identifier_key
-from .._dependency_usage_scope_support import DependencyUsageScopeSupportMixin
+from ..shared.dependency_usage_scope_support import DependencyUsageScopeSupportMixin
+from .scope_service import AnalysisScopeService
 
 
 @dataclass(frozen=True)
@@ -63,35 +64,22 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
         self.bp = base_picture
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
+        self._scope_service = AnalysisScopeService(base_picture)
+        self.context_builder: ContextBuilder = self._scope_service.context_builder
         self._facts: list[StatementFact] = []
         self._active_typedefs: set[str] = set()
-        self._moduleparameter_keys_by_context: dict[int, set[str]] = {}
 
     def collect(self) -> list[StatementFact]:
         self._walk_root_scope()
         for moduletype in self._iter_root_typedefs():
             module_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
-            context = self._build_scope_context(
-                [*(moduletype.moduleparameters or []), *(moduletype.localvariables or [])],
-                moduleparameters=moduletype.moduleparameters or [],
-                param_mappings={},
-                module_path=module_path,
-                current_library=moduletype.origin_lib or getattr(self.bp, "origin_lib", None),
-                parent_context=None,
-            )
+            context = self._scope_service.build_typedef_declaration(moduletype, module_path)
             self._walk_typedef(moduletype, context, module_path)
         return self._facts
 
     def _walk_root_scope(self) -> None:
         module_path = [self.bp.header.name]
-        context = self._build_scope_context(
-            list(self.bp.localvariables or []),
-            moduleparameters=None,
-            param_mappings={},
-            module_path=module_path,
-            current_library=getattr(self.bp, "origin_lib", None),
-            parent_context=None,
-        )
+        context = self._scope_service.build_root()
         self._walk_module_code(self.bp.modulecode, context, module_path)
         self._walk_modules(self.bp.submodules or [], context, module_path)
 
@@ -314,8 +302,7 @@ class DependencyUsageFactCollector(DependencyUsageScopeSupportMixin):
             state_access=state_access,
             decl_module_path=tuple(decl_path),
             has_initializer=variable.init_value is not None,
-            is_moduleparameter=identifier_key(variable.name)
-            in self._moduleparameter_keys_by_context.get(id(declaring_context), set()),
+            is_moduleparameter=identifier_key(variable.name) in declaring_context.moduleparameter_keys,
         )
 
     def _find_declaring_context(

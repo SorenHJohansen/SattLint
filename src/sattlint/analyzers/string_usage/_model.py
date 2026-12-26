@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sattlint.parser_api import ModuleTypeDef, RecordGraph, ScalarDatatype
 
@@ -16,6 +16,12 @@ from ...core.string_inference import (
 )
 from ...models.finding_span import FindingSpan
 
+type _DatatypeCacheKey = tuple[ScalarDatatype | str | None, str]
+
+
+def _datatype_cache_factory() -> dict[_DatatypeCacheKey, ScalarDatatype | str | None]:
+    return {}
+
 
 @dataclass(frozen=True, slots=True)
 class SlotTypes:
@@ -23,6 +29,12 @@ class SlotTypes:
 
     capacities: StringCapacities
     record_graph: RecordGraph
+    _datatypes: dict[_DatatypeCacheKey, ScalarDatatype | str | None] = field(
+        default_factory=_datatype_cache_factory,
+        init=False,
+        compare=False,
+        repr=False,
+    )
 
     @property
     def type_graph(self) -> RecordGraph:
@@ -32,13 +44,16 @@ class SlotTypes:
         field_path = slot.key.field_path
         if not field_path:
             return slot.variable.datatype
+        cache_key = (slot.variable.datatype, field_path)
+        if cache_key in self._datatypes:
+            return self._datatypes[cache_key]
         resolution = self.record_graph.lookup_field_path(
             slot.variable.datatype,
             tuple(segment for segment in field_path.split(".") if segment),
         )
-        if not resolution.resolved or not resolution.fields:
-            return None
-        return resolution.fields[-1].datatype
+        resolved = resolution.fields[-1].datatype if resolution.resolved and resolution.fields else None
+        self._datatypes[cache_key] = resolved
+        return resolved
 
     def capacity(self, slot: StringSlot) -> int | None:
         return capacity_for_datatype(self.capacities, self.datatype(slot))

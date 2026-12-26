@@ -146,6 +146,7 @@ def register_analyzer(
     kind_metadata: Mapping[str, FindingKindMetadata] | None = None,
     category: AnalyzerCategory = "correctness",
     scope: AnalyzerScope = "per-target",
+    slow: bool = False,
     settings_namespaces: tuple[str, ...] = (),
 ) -> Callable[[Analyzer], Analyzer]:
     """Register a ``run(context) -> Report`` function as a new analyzer.
@@ -166,6 +167,7 @@ def register_analyzer(
             plugin kind.
         category: Analyzer category metadata.
         scope: Whether the analyzer runs per target or once per run.
+        slow: Whether the analyzer is expected to take noticeably longer than a plain check.
         settings_namespaces: ``[analysis.plugin_settings.<namespace>]`` namespaces this
             analyzer reads. Declared namespaces are reported by plugin verification and the UI.
 
@@ -224,6 +226,7 @@ def register_analyzer(
             default_severity=default_severity,
             kinds=declared_kinds,
             scope=scope,
+            slow=slow,
             plugin=owner,
             settings_namespaces=normalized_namespaces,
         )
@@ -432,7 +435,7 @@ def shared_variable_analysis(context: AnalysisContext) -> VariableAnalysisArtifa
     any-variable index. It is built once per target and reused by every
     analyzer, built-in or plugin, that asks for it.
     """
-    from .variables import build_variable_analysis_artifacts  # noqa: PLC0415 - keep plugin import light
+    from .shared.foundation import build_variable_analysis_artifacts  # noqa: PLC0415 - keep plugin import light
 
     shared = context.shared_artifacts
     if shared is None:

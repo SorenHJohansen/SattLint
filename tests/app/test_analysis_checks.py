@@ -37,12 +37,12 @@ from sattlint.config.types import ConfigDict
 from sattlint.core import profiling as profiling_module
 from sattlint.core.progress import AnalysisProgressEvent, ProgressPhase
 from sattlint.core.timings import PhaseTiming
-from sattlint.models.project_graph import ProjectGraph
 from sattlint.project import loading as project_loading_module
 from sattlint.project.support import LoadFailureDetail
 from sattlint.reporting import target_report as analysis_reporting_module
 from sattlint.runs import load_run
 from tests.helpers import AnalysisGraphStub, named_object
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 LoadedProjectParts = tuple[str, object, object]
 
@@ -80,14 +80,19 @@ def test_snapshot_module_tree_includes_empty_modules_and_instance_children() -> 
         ],
     )
 
-    graph = ProjectGraph()
-    graph.index_from_basepic(
-        BasePicture(
-            header=header("BetaProgram"),
-            moduletype_defs=[ModuleTypeDef(name="UnitHeader", origin_lib="AlphaLib", origin_file="BetaProgram.x")],
-        )
+    beta_program = BasePicture(
+        header=header("BetaProgram"),
+        moduletype_defs=[ModuleTypeDef(name="UnitHeader", origin_lib="AlphaLib", origin_file="BetaProgram.x")],
     )
-    snapshot = checks_records.snapshot_module_tree(root, graph, "AlphaLib")
+    graph = project_graph_from_pictures(
+        {"BasePicture": root, "BetaProgram": beta_program},
+        dependencies={"BasePicture": ("BetaProgram",)},
+        source_paths={"BasePicture": Path("AlphaLib.s"), "BetaProgram": Path("BetaProgram.x")},
+        libraries={"BasePicture": "AlphaLib", "BetaProgram": "AlphaLib"},
+    )
+    root_picture = graph.program_for("BasePicture")
+    assert root_picture is not None
+    snapshot = checks_records.snapshot_module_tree(root_picture, graph, "AlphaLib")
 
     assert snapshot.name == "AlphaLib:BasePicture"
     assert snapshot.kind == "SingleModule"
@@ -105,10 +110,12 @@ def test_snapshot_module_tree_keeps_distinct_name_identities_apart() -> None:
         return ModuleHeader(name=name, invoke_coord=(0.0, 0.0, 0.0, 0.0, 0.0))
 
     root = BasePicture(header=header("Straße"))
-    graph = ProjectGraph()
+    graph = project_graph_from_pictures({"Straße": root})
+    root_picture = graph.program_for("Straße")
+    assert root_picture is not None
 
-    same_identity = checks_records.snapshot_module_tree(root, graph, "straße")
-    other_identity = checks_records.snapshot_module_tree(root, graph, "STRASSE")
+    same_identity = checks_records.snapshot_module_tree(root_picture, graph, "straße")
+    other_identity = checks_records.snapshot_module_tree(root_picture, graph, "STRASSE")
 
     assert same_identity.name == "Straße"
     assert other_identity.name == "STRASSE:Straße"

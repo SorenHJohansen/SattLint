@@ -47,7 +47,6 @@ from sattlint.parser_api import RecordGraph
 from sattlint.resolution import AccessKind, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.analyzers.variables.test_variables_effect_flow import (
-    _ResolveContext,
     build_tracker,
     scope_context,
     string_source,
@@ -142,11 +141,11 @@ def test_resolve_effect_key_falls_back_to_scope_resolution_without_a_base() -> N
     tracker, _edges, _external, _usage, _access = build_tracker()
     resolved = Variable(name="Resolved", datatype=ScalarDatatype.INTEGER)
 
-    assert tracker.resolve_effect_key(".", _ResolveContext((resolved, "", ["Decl"], ["Decl"]))) == (
+    assert tracker.resolve_effect_key(".Resolved", scope_context(env={"resolved": resolved}, module_path=["Decl"])) == (
         "DECL",
         "RESOLVED",
     )
-    assert tracker.resolve_effect_key(".", _ResolveContext((None, "", ["Root"], ["Root"]))) is None
+    assert tracker.resolve_effect_key(".Missing", scope_context(env={})) is None
 
 
 def test_record_external_mapping_input_ignores_an_unresolved_source() -> None:
@@ -294,7 +293,6 @@ def test_external_mapping_usage_records_access_without_a_recorder_or_declaration
         source_field_path="",
         decl_path=[],
         parent_context=scope_context(env={}),
-        parent_env={},
     )
 
     assert access_calls == [
@@ -434,7 +432,7 @@ def test_moduletype_instance_subtree_repaths_the_header_context_when_offered(
     submodules_module._walk_moduletype_instance_subtree(
         helper,
         child,
-        _ns(current_library=None, env={}),
+        scope_context(env={}),
         ["Root"],
         ["Root", "Inst"],
         ["Root", "Inst"],
@@ -479,11 +477,11 @@ def test_external_mapping_usage_marks_known_read_and_write_targets(
     submodules_module._walk_moduletype_instance_subtree(
         helper,
         child,
-        _ns(current_library=None, env={}),
+        scope_context(env={}),
         ["Root"],
         ["Root", "Mms"],
         ["Root", "Mms"],
-        header_context=_ns(name="header"),
+        header_context=scope_context(env={}, module_path=["Root", "Mms"]),
     )
 
     assert [(request.child_used_reads, request.child_used_writes) for request in propagated] == [
@@ -557,21 +555,24 @@ def test_walk_submodules_reports_truncated_and_short_debug_paths(
         debug=True,
         _update_status=messages.append,
         limit_to_module_path=None,
-        context_builder=_ns(build_for_frame=lambda *_args, **_kwargs: _ns(display_module_path=["Root", "Frame"])),
+        context_builder=_ns(
+            build_for_frame=lambda *_args, **_kwargs: scope_context(env={}, module_path=["Root", "Frame"])
+        ),
     )
+    parent_context = scope_context(env={})
     monkeypatch.setattr(submodules_module, "_walk_submodule_headers", _ignore)
     monkeypatch.setattr(submodules_module, "_walk_framemodule_subtree", _ignore)
 
     submodules_module._walk_submodules(
         helper,
         [frame],
-        _ns(display_module_path=["Root"]),
+        parent_context,
         ["Root", "A", "B", "C"],
     )
     submodules_module._walk_submodules(
         helper,
         [frame],
-        _ns(display_module_path=["Root"]),
+        parent_context,
         ["Root"],
     )
 
@@ -800,12 +801,22 @@ def test_whole_record_access_checks_the_matching_direction(
     assert issue_collection_module._has_whole_record_access(usage, kind) is expected
 
 
-def _leaf_paths_from(mapping: dict[str, list[tuple[str, ...]]]) -> Callable[..., list[tuple[str, ...]]]:
-    def _paths(name: str, library: str | None = None, policy: object = None) -> list[tuple[str, ...]]:
-        del library, policy
-        return mapping.get(name, [])
-
-    return _paths
+def _record_graph_from_leaf_paths(leaf_paths: dict[str, list[tuple[str, ...]]]) -> RecordGraph:
+    datatypes: list[DataType] = []
+    for name, paths in leaf_paths.items():
+        field_names: list[str] = []
+        for path in paths:
+            if path and path[0] not in field_names:
+                field_names.append(path[0])
+        datatypes.append(
+            DataType(
+                name=name,
+                description=None,
+                datecode=None,
+                var_list=[Variable(name=field_name, datatype=ScalarDatatype.INTEGER) for field_name in field_names],
+            )
+        )
+    return RecordGraph.from_datatypes(datatypes)
 
 
 def _asymmetry_helper(
@@ -817,7 +828,7 @@ def _asymmetry_helper(
     issues: list[object] = []
     helper = _ns(
         _selected_issue_kinds=selected,
-        type_graph=_ns(expand_leaf_paths=_leaf_paths_from(leaf_paths)),
+        record_graph=_record_graph_from_leaf_paths(leaf_paths),
         datatype_leaf_index_cache={},
         _warn_ambiguous_record=_ignore,
         get_usage=lambda variable: usage_by_id[id(variable)],
@@ -903,6 +914,50 @@ def test_is_const_field_rejects_a_path_through_a_scalar_field() -> None:
     record = Variable(name="Record", datatype="Inner")
 
     assert issue_collection_module._is_const_field(helper, record, "Flag.Leaf") is False
+
+
+def test_nested_datatype_access_ignores_an_unknown_record_type() -> None:
+    inner = _record_type("Inner", ("Flag",))
+    helper = _ns(
+        type_graph=RecordGraph.from_datatypes([inner]),
+        _warn_ambiguous_record=_ignore,
+    )
+    state = issue_collection_module._DatatypeDefinitionState(
+        datatype_name="Inner",
+        module_path=("Root",),
+        index=issue_collection_module.LeafPathIndex.empty(),
+    )
+    datatype_state = {("", identifier_key("Inner")): state}
+
+    issue_collection_module._record_nested_datatype_access(
+        helper,
+        datatype_state,
+        Variable(name="Unknown", datatype="MissingRecord"),
+        "Inner",
+    )
+
+    assert state.accessed_prefixes == set()
+    assert state.has_whole_access is False
+
+
+def test_is_const_field_rejects_an_unknown_record_or_missing_field() -> None:
+    inner = _record_type("Inner", ("Flag",))
+    helper = _ns(
+        type_graph=RecordGraph.from_datatypes([inner]),
+        _warn_ambiguous_record=_ignore,
+    )
+
+    assert (
+        issue_collection_module._is_const_field(helper, Variable(name="Record", datatype="Inner"), "Missing") is False
+    )
+    assert (
+        issue_collection_module._is_const_field(
+            helper,
+            Variable(name="Unknown", datatype="MissingRecord"),
+            "Flag",
+        )
+        is False
+    )
 
 
 def _frame_module(
@@ -1021,7 +1076,7 @@ def _unused_scan_helper(
         _selected_issue_kinds=selected,
         is_from_root_origin=lambda *_args: True,
         contexts_by_module_path={},
-        type_graph=_ns(expand_leaf_paths=_leaf_paths_from({"Payload": [("Leaf",)]})),
+        record_graph=RecordGraph.from_datatypes([_record_type("Payload", ("Leaf",))]),
         datatype_leaf_index_cache={},
         _warn_ambiguous_record=_ignore,
         get_usage=lambda _variable: usage,
@@ -1590,12 +1645,7 @@ def test_execution_mixin_delegates_phase_state_and_module_context() -> None:
         modulecode=None,
         parametermappings=[],
     )
-    context = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-    )
+    context = scope_context(env={})
     module_host = _ns(
         _walk_moduledef=_ignore,
         _walk_module_code=_ignore,

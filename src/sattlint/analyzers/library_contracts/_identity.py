@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 from sattlint.parser_api import BasePicture, FrameModule, ModuleTypeDef, ModuleTypeInstance, SingleModule
 
@@ -32,6 +33,15 @@ _DISPHEADER_USAGE_VALUES: frozenset[str] = frozenset({"", "control", "master"})
 type NestedModule = SingleModule | FrameModule | ModuleTypeInstance
 
 
+@dataclass(frozen=True, slots=True)
+class _ContractCandidate:
+    """One contract-checked module instance collected before lookup prefetch."""
+
+    instance: ModuleTypeInstance
+    module_path: tuple[str, ...]
+    current_library: str | None
+
+
 class LibraryContractIdentityChecker:
     """Walk the parsed target and report identity contract violations."""
 
@@ -46,10 +56,38 @@ class LibraryContractIdentityChecker:
 
     def run(self) -> list[Issue]:
         root_path = [self._base_picture.header.name]
+        candidates = self._collect_candidates(root_path)
+        self._resolver.prefetch_parameters(candidate.module_path for candidate in candidates)
+        for candidate in candidates:
+            self._check_candidate(candidate)
+        return self._issues
+
+    def _collect_candidates(
+        self,
+        root_path: list[str],
+    ) -> list[_ContractCandidate]:
+        candidates: list[_ContractCandidate] = []
+
+        def collect(
+            instance: ModuleTypeInstance,
+            module_path: list[str],
+            current_library: str | None,
+        ) -> None:
+            type_key = identifier_key(instance.moduletype_name)
+            if type_key in _PBIOLIB_IO_MODULE_TYPES or type_key == _DISPHEADER_MODULETYPE:
+                candidates.append(
+                    _ContractCandidate(
+                        instance=instance,
+                        module_path=tuple(module_path),
+                        current_library=current_library,
+                    )
+                )
+
         self._walk(
             self._base_picture.submodules or [],
             parent_path=root_path,
             current_library=self._base_picture.origin_lib,
+            visit_instance=collect,
         )
         for moduletype in self._base_picture.moduletype_defs or ():
             type_path = [*root_path, f"TypeDef:{moduletype.name}"]
@@ -57,8 +95,9 @@ class LibraryContractIdentityChecker:
                 moduletype.submodules or [],
                 parent_path=type_path,
                 current_library=moduletype.origin_lib or self._base_picture.origin_lib,
+                visit_instance=collect,
             )
-        return self._issues
+        return candidates
 
     def _walk(
         self,
@@ -66,40 +105,33 @@ class LibraryContractIdentityChecker:
         *,
         parent_path: list[str],
         current_library: str | None,
+        visit_instance: Callable[[ModuleTypeInstance, list[str], str | None], None],
     ) -> None:
         walk_nested_modules_with_state(
             children,
             parent_path=parent_path,
             state=current_library,
             build_single_state=lambda _module, _path, library: library,
-            visit_instance=self._visit_instance,
+            visit_instance=visit_instance,
         )
 
-    def _visit_instance(
-        self,
-        instance: ModuleTypeInstance,
-        module_path: list[str],
-        current_library: str | None,
-    ) -> None:
-        type_key = identifier_key(instance.moduletype_name)
-        checks_io_name = type_key in _PBIOLIB_IO_MODULE_TYPES
-        checks_dispheader = type_key == _DISPHEADER_MODULETYPE
-        if not checks_io_name and not checks_dispheader:
-            return
-
-        moduletype = self._resolver.resolve_moduletype(instance, current_library)
+    def _check_candidate(self, candidate: _ContractCandidate) -> None:
+        instance = candidate.instance
+        module_path = candidate.module_path
+        moduletype = self._resolver.resolve_moduletype(instance, candidate.current_library)
         if moduletype is None:
             return
 
-        if checks_io_name:
+        type_key = identifier_key(instance.moduletype_name)
+        if type_key in _PBIOLIB_IO_MODULE_TYPES:
             self._check_io_name(instance, module_path, moduletype)
-        if checks_dispheader:
+        if type_key == _DISPHEADER_MODULETYPE:
             self._check_dispheader_usage(instance, module_path, moduletype)
 
     def _check_io_name(
         self,
         instance: ModuleTypeInstance,
-        module_path: list[str],
+        module_path: Sequence[str],
         moduletype: ModuleTypeDef,
     ) -> None:
         value = self._resolver.parameter_value(instance, moduletype, "Name", module_path=module_path)
@@ -129,7 +161,7 @@ class LibraryContractIdentityChecker:
     def _check_dispheader_usage(
         self,
         instance: ModuleTypeInstance,
-        module_path: list[str],
+        module_path: Sequence[str],
         moduletype: ModuleTypeDef,
     ) -> None:
         value = self._resolver.parameter_value(instance, moduletype, "Usage", module_path=module_path)

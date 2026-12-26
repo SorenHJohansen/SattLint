@@ -4,12 +4,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
+    BasePicture,
     FrameModule,
     ModuleTypeDef,
     ModuleTypeInstance,
@@ -19,19 +19,33 @@ from sattlint.parser_api import (
 )
 
 from ...reporting.variables_report import NestedRecordCandidateIssue
-from ...resolution import ScopeContext, decorate_segment, varname_base, varname_full
+from ...resolution import (
+    ScopeContext,
+    decorate_segment,
+    varname_base,
+    varname_full,
+)
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...resolution.paths import path_startswith_casefold
 from ...utils.casefolding import identifier_key
-from ..shared.variable_utils import external_mapping_usage, mapping_target_name
-from ._variables_contracts import typedef_usage_key
+from ..shared.foundation import typedef_usage_key
+from ..shared.variable_utils import external_mapping_usage
+from ._variables_contracts import moduletype_resolution_key
+from ._variables_dependency_usage import (
+    apply_dependency_parameter_facts,
+    build_dependency_instance_context,
+    walk_dependency_typedef_once,
+    walk_dependency_typedef_secure_only,
+)
 from ._variables_effect_flow import MappingPropagation
+from ._variables_mapping_refs import ResolvedMappingEntry, resolve_mapping_entry
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
 
 
 def _default_resolve_moduletype_def_strict(
-    base_picture: object,
+    base_picture: BasePicture,
     moduletype_name: str,
     *,
     current_library: str | None = None,
@@ -42,17 +56,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    from ...resolution import SemanticSession  # noqa: PLC0415
-
-    result = SemanticSession(base_picture).resolve_moduletype(  # type: ignore[arg-type]
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
@@ -61,14 +75,44 @@ resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
 type ResolveVariableFn = Callable[[str], tuple[Variable | None, str, list[str], list[str]]]
 
 
-def _maybe_update_status(self: object, detail: str) -> None:
+_UNSET_STATUS_SINK = object()
+
+
+def _status_updates_enabled(self: object) -> bool:
     update_status = getattr(self, "_update_status", None)
-    if callable(update_status):
-        update_status(detail)
+    if not callable(update_status):
+        return False
+    sink = getattr(self, "_status_update_fn", _UNSET_STATUS_SINK)
+    if sink is _UNSET_STATUS_SINK:
+        return True
+    return sink is not None
+
+
+def _maybe_update_status(self: object, detail: str) -> None:
+    if not _status_updates_enabled(self):
+        return
+    update_status = cast(Callable[[str], None], getattr(self, "_update_status", None))
+    update_status(detail)
 
 
 def _mapping_source_full_ref(mapping: ParameterMapping) -> str | None:
     return varname_full(getattr(mapping, "source", None))
+
+
+def _emit_alias_link(
+    self: VariablesAnalyzer,
+    source_var: Variable,
+    target_var: Variable,
+    mapping_name: str,
+) -> None:
+    """Emit one mapping alias link once per resolved binding shape."""
+    cache = getattr(self, "_alias_link_emission_cache", None)
+    if cache is not None:
+        key = (id(source_var), id(target_var), mapping_name)
+        if key in cache:
+            return
+        cache.add(key)
+    self.alias_links.append((source_var, target_var, mapping_name))
 
 
 def _should_walk_submodule_path(self: VariablesAnalyzer, child_path: list[str]) -> bool:
@@ -115,30 +159,47 @@ def _walk_submodule_headers(
 
 
 def _build_header_context(
-    child_context: object,
-    parent_context: object,
+    child_context: ScopeContext,
+    parent_context: ScopeContext,
     child_path: list[str],
     child_display_path: list[str],
 ) -> ScopeContext:
     """Resolve invocation-header references in the child and caller scopes."""
-    if not isinstance(child_context, ScopeContext) or child_context._legacy or child_context.session is None:
-        return cast(ScopeContext, child_context)
-    parent_primary = None
-    if isinstance(parent_context, ScopeContext) and not parent_context._legacy:
-        parent_primary = parent_context._primary
-    fallback = parent_primary if parent_primary is not None else child_context._fallback
-    parent_current_library = parent_context.current_library if isinstance(parent_context, ScopeContext) else None
-    parent_current_file = parent_context.current_file if isinstance(parent_context, ScopeContext) else None
     return ScopeContext(
         session=child_context.session,
         primary=child_context._primary,
-        fallback=fallback,
+        fallback=parent_context._primary,
         module_path=child_path,
         display_module_path=child_display_path,
-        current_library=child_context.current_library or parent_current_library,
-        current_file=child_context.current_file or parent_current_file,
-        parent_context=cast(ScopeContext, parent_context),
+        current_library=child_context.current_library or parent_context.current_library,
+        current_file=child_context.current_file or parent_context.current_file,
+        parent_context=parent_context,
     )
+
+
+def _resolved_mapping_entries(
+    self: VariablesAnalyzer,
+    mappings: list[ParameterMapping] | None,
+    parent_context: ScopeContext,
+    parent_path: list[str],
+) -> list[ResolvedMappingEntry]:
+    lookup_global = getattr(self, "_lookup_global_variable", None)
+    if not callable(lookup_global):
+        tracker = getattr(self, "effect_flow_tracker", None)
+        lookup_global = getattr(tracker, "_lookup_global_variable", None)
+    resolved_lookup: Callable[[str], Variable | None] | None = (
+        cast(Callable[[str], Variable | None], lookup_global) if callable(lookup_global) else None
+    )
+    return [
+        resolve_mapping_entry(
+            mapping,
+            parent_env=parent_context.env,
+            parent_path=parent_path,
+            parent_context=parent_context,
+            lookup_global_variable=resolved_lookup,
+        )
+        for mapping in mappings or []
+    ]
 
 
 def _walk_singlemodule_subtree(
@@ -156,6 +217,11 @@ def _walk_singlemodule_subtree(
         display_module_path=child_display_path,
     )
     self.contexts_by_module_path[tuple(child_path)] = child_context
+
+    if getattr(self, "_secure_only_dependency_depth", 0) > 0:
+        self.walk_module_code(child.modulecode, child_context, child_path)
+        _walk_submodules(self, child.submodules or [], child_context, child_path)
+        return
 
     header_context = _build_header_context(
         child_context,
@@ -183,29 +249,27 @@ def _walk_singlemodule_subtree(
         identifier_key(variable.name) for variable in (child.moduleparameters or []) if self.get_usage(variable).written
     }
 
-    mapping_entries = [
-        (mapping, _mapping_source_full_ref(mapping), mapping_target_name(mapping))
-        for mapping in child.parametermappings or []
-    ]
-    for mapping, full_source_name, target_name in mapping_entries:
+    mapping_entries = _resolved_mapping_entries(self, child.parametermappings, parent_context, parent_path)
+    for entry in mapping_entries:
+        full_source_name = entry.full_source_name
+        target_name = entry.target_name
         source_name = varname_base(full_source_name) if full_source_name is not None else None
-        resolve_variable = getattr(parent_context, "resolve_variable", None)
 
         if full_source_name is None:
             continue
-        if source_name and target_name and not mapping.is_source_global and callable(resolve_variable):
-            source_var, source_field_prefix, _decl_path, _decl_disp = parent_context.resolve_variable(full_source_name)
+        if source_name and target_name and not entry.mapping.is_source_global:
+            source_var = entry.context_resolved_variable
             target_var = child_context.env.get(identifier_key(target_name))
 
             if source_var and target_var:
-                mapping_name = source_field_prefix or ""
-                self.alias_links.append((source_var, target_var, mapping_name))
+                mapping_name = entry.context_resolved_field_path or ""
+                _emit_alias_link(self, source_var, target_var, mapping_name)
 
-    for mapping, _full_source_name, _target_name in mapping_entries:
+    for entry in mapping_entries:
         _propagate_mapping_to_parent(
             self,
             _mapping_propagation(
-                mapping=mapping,
+                mapping=entry.mapping,
                 child_used_reads=used_reads,
                 child_ui_reads=used_ui_reads,
                 child_non_ui_reads=used_non_ui_reads,
@@ -215,6 +279,7 @@ def _walk_singlemodule_subtree(
                 external_typename=None,
                 parent_context=parent_context,
                 child_context=child_context,
+                source_resolution=entry,
             ),
         )
 
@@ -234,7 +299,8 @@ def _walk_framemodule_subtree(
     child_path: list[str],
 ) -> None:
     self.contexts_by_module_path[tuple(child_path)] = frame_context
-    self.walk_moduledef(child.moduledef, frame_context, child_path)
+    if getattr(self, "_secure_only_dependency_depth", 0) == 0:
+        self.walk_moduledef(child.moduledef, frame_context, child_path)
     self.walk_module_code(child.modulecode, frame_context, child_path)
     _walk_submodules(self, child.submodules or [], frame_context, child_path)
 
@@ -249,8 +315,10 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
     header_context: ScopeContext | None = None,
 ) -> None:
     child_name = child.header.name
-    resolved_header_context: ScopeContext
-    if header_context is None:
+    secure_only = getattr(self, "_secure_only_dependency_depth", 0) > 0
+    if secure_only:
+        pass
+    elif header_context is None:
         repath_context = getattr(self, "repath_context", None)
         if callable(repath_context):
             resolved_header_context = cast(
@@ -273,10 +341,10 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
     if not external:
         resolution_cache = self.moduletype_resolution_cache
         current_file = getattr(parent_context, "current_file", None)
-        resolution_key = (
-            identifier_key(child.moduletype_name),
-            identifier_key(parent_context.current_library) if parent_context.current_library else "",
-            identifier_key(current_file) if current_file else "",
+        resolution_key = moduletype_resolution_key(
+            child.moduletype_name,
+            parent_context.current_library,
+            current_file,
         )
         if resolution_key in resolution_cache:
             moduletype = resolution_cache[resolution_key]
@@ -314,6 +382,7 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
     non_ui_reads: set[str] | None = None
     writes: set[str] | None = None
     typedef_context: ScopeContext | None = None
+    effect_child_context: ScopeContext | None = None
     dependency_owned_moduletype = False
 
     if moduletype is not None and not self.is_from_root_origin(
@@ -325,64 +394,96 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
             moduletype = None
             external = True
 
-    mapping_entries = [
-        (mapping, _mapping_source_full_ref(mapping), mapping_target_name(mapping))
-        for mapping in child.parametermappings or []
-    ]
+    mapping_entries = (
+        [] if secure_only else _resolved_mapping_entries(self, child.parametermappings, parent_context, parent_path)
+    )
     if moduletype:
         mt_key = typedef_usage_key(moduletype)
-        typedef_context = self.context_builder.build_for_typedef(
-            moduletype,
-            child,
-            parent_context,
-            module_path=child_path,
-            display_module_path=child_display_path,
-        )
-        self.contexts_by_module_path[tuple(child_path)] = typedef_context
-
-        # The first instance records the type uses and collects the type-level
-        # findings. Every later instance must still record its own access
-        # events, or a global used by instance 2 looks unused or confined to
-        # instance 1. Suppress issue collection on those later walks so the
-        # findings stay per declaration, not per instance. A recursive type is
-        # already stopped by analyze_typedef_with_context's active-type guard.
-        first_walk = mt_key not in self.param_reads_by_typedef
-        if dependency_owned_moduletype or not first_walk:
-            # Traverse dependency typedefs for usage propagation, but keep
-            # findings on the edge mapping.
-            divert_issue_collection = getattr(self, "divert_issue_collection", None)
-            diversion: AbstractContextManager[object]
-            if callable(divert_issue_collection):
-                diversion = cast(AbstractContextManager[object], divert_issue_collection())
+        if dependency_owned_moduletype:
+            typedef_path = [self.bp.header.name, f"TypeDef:{moduletype.name}"]
+            if secure_only:
+                neutral_context = walk_dependency_typedef_secure_only(self, moduletype, typedef_path)
             else:
-                diversion = nullcontext()
-            with diversion:
-                self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
-        else:
-            self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
-
-        for mapping, full_source_name, target_name in mapping_entries:
-            source_name = varname_base(full_source_name) if full_source_name is not None else None
-            resolve_variable = getattr(parent_context, "resolve_variable", None)
-
-            if full_source_name is None:
-                continue
-            if source_name and target_name and not mapping.is_source_global and callable(resolve_variable):
-                source_var, source_field_prefix, _decl_path, _decl_disp = parent_context.resolve_variable(
-                    full_source_name
+                neutral_context = walk_dependency_typedef_once(self, moduletype, typedef_path)
+            typedef_context = build_dependency_instance_context(
+                neutral_context,
+                parent_context,
+                child_path,
+                child_display_path,
+            )
+            self.contexts_by_module_path[tuple(child_path)] = typedef_context
+            if not secure_only and not self._typedef_issue_scan_usage_already_recorded:
+                apply_dependency_parameter_facts(
+                    self,
+                    moduletype,
+                    parent_context,
+                    typedef_context,
+                    child_path,
+                    mapping_entries,
                 )
-                target_var = typedef_context.env.get(identifier_key(target_name))
+            # Effect-flow keys for a dependency type body are shared across
+            # its instances and keyed at the definition path captured during
+            # the one-time walk.
+            effect_child_context = neutral_context
+        else:
+            typedef_context = self.context_builder.build_for_typedef(
+                moduletype,
+                child,
+                parent_context,
+                module_path=child_path,
+                display_module_path=child_display_path,
+            )
+            self.contexts_by_module_path[tuple(child_path)] = typedef_context
+            effect_child_context = typedef_context
 
-                if source_var and target_var:
-                    mapping_name = source_field_prefix or ""
-                    self.alias_links.append((source_var, target_var, mapping_name))
+            # The first instance records the type uses and collects the type-level
+            # findings. Every later instance must still record its own access
+            # events, or a global used by instance 2 looks unused or confined to
+            # instance 1. Suppress issue collection on those later walks so the
+            # findings stay per declaration, not per instance. A recursive type is
+            # already stopped by analyze_typedef_with_context's active-type guard.
+            if secure_only:
+                self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
+            else:
+                first_walk = mt_key not in self.param_reads_by_typedef
+                if not first_walk:
+                    # Traverse dependency typedefs for usage propagation, but keep
+                    # findings on the edge mapping.
+                    with self.divert_issue_collection():
+                        self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
+                else:
+                    self.analyze_typedef_with_context(moduletype, typedef_context, path=child_path)
 
+        if not dependency_owned_moduletype and not secure_only:
+            for entry in mapping_entries:
+                full_source_name = entry.full_source_name
+                target_name = entry.target_name
+                source_name = varname_base(full_source_name) if full_source_name is not None else None
+
+                if full_source_name is None:
+                    continue
+                if source_name and target_name and not entry.mapping.is_source_global:
+                    source_var = entry.context_resolved_variable
+                    target_var = typedef_context.env.get(identifier_key(target_name))
+
+                    if source_var and target_var:
+                        mapping_name = entry.context_resolved_field_path or ""
+                        _emit_alias_link(self, source_var, target_var, mapping_name)
+
+        if secure_only:
+            return
         reads = self.param_reads_by_typedef.get(mt_key, set())
         ui_reads = self.param_ui_reads_by_typedef.get(mt_key, set())
         non_ui_reads = self.param_non_ui_reads_by_typedef.get(mt_key, set())
         writes = self.param_writes_by_typedef.get(mt_key, set())
 
-    for mapping, full_source_name, target_name in mapping_entries:
+    if secure_only:
+        return
+
+    for entry in mapping_entries:
+        full_source_name = entry.full_source_name
+        target_name = entry.target_name
+        mapping = entry.mapping
         if external or dependency_owned_moduletype:
             _record_out_of_origin_consumer_actual(self, mapping, parent_context, parent_context.env)
         mapping_reads = reads
@@ -400,7 +501,12 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
             if writes_to_source:
                 mapping_writes.add(target_name)
         if dependency_owned_moduletype and mapping_reads is not None and target_name in mapping_reads:
-            self.effect_flow_tracker.record_external_mapping_input(mapping, parent_context.env, parent_context)
+            self.effect_flow_tracker.record_external_mapping_input(
+                mapping,
+                parent_context.env,
+                parent_context,
+                source_resolution=entry,
+            )
         _propagate_mapping_to_parent(
             self,
             _mapping_propagation(
@@ -417,7 +523,8 @@ def _walk_moduletype_instance_subtree(  # noqa: PLR0915
                     else None
                 ),
                 parent_context=parent_context,
-                child_context=typedef_context,
+                child_context=effect_child_context or typedef_context,
+                source_resolution=entry,
             ),
         )
 
@@ -443,13 +550,14 @@ def _walk_submodules(
         if not _should_walk_submodule_path(self, child_path):
             continue
 
-        if getattr(self, "debug", False):
+        if getattr(self, "debug", False) and _status_updates_enabled(self):
             display_path = " > ".join(child_path[-4:])
             if len(child_path) > 4:
                 display_path = f"... > {display_path}"
             _maybe_update_status(self, f"walking module path {display_path}")
 
         child_display_path = _display_path_for_child(self, child, parent_context)
+        secure_only = getattr(self, "_secure_only_dependency_depth", 0) > 0
 
         if isinstance(child, SingleModule):
             _walk_singlemodule_subtree(self, child, parent_context, parent_path, child_path, child_display_path)
@@ -460,13 +568,14 @@ def _walk_submodules(
                 module_path=child_path,
                 display_module_path=child_display_path,
             )
-            header_context = _build_header_context(
-                frame_context,
-                parent_context,
-                child_path,
-                child_display_path,
-            )
-            _walk_submodule_headers(self, child, header_context, child_path)
+            if not secure_only:
+                header_context = _build_header_context(
+                    frame_context,
+                    parent_context,
+                    child_path,
+                    child_display_path,
+                )
+                _walk_submodule_headers(self, child, header_context, child_path)
             _walk_framemodule_subtree(self, child, frame_context, child_path)
         else:
             inst_context = self.repath_context(
@@ -474,7 +583,8 @@ def _walk_submodules(
                 module_path=child_path,
                 display_module_path=child_display_path,
             )
-            _walk_submodule_headers(self, child, inst_context, child_path)
+            if not secure_only:
+                _walk_submodule_headers(self, child, inst_context, child_path)
             _walk_moduletype_instance_subtree(
                 self,
                 child,
@@ -498,6 +608,7 @@ def _mapping_propagation(
     external_typename: str | None,
     parent_context: ScopeContext | None = None,
     child_context: ScopeContext | None = None,
+    source_resolution: ResolvedMappingEntry | None = None,
 ) -> MappingPropagation:
     """Build the request that propagates one mapping into the parent scope."""
     return MappingPropagation(
@@ -511,6 +622,7 @@ def _mapping_propagation(
         external_typename=external_typename,
         parent_context=parent_context,
         child_context=child_context,
+        source_resolution=source_resolution,
     )
 
 
@@ -678,6 +790,14 @@ class VariablesSubmodulesMixin(Protocol):
         child_path: list[str],
     ) -> None:
         _walk_submodule_headers(self, child, inst_context, child_path)
+
+    def _resolved_mapping_entries(
+        self: VariablesAnalyzer,
+        mappings: list[ParameterMapping] | None,
+        parent_context: ScopeContext,
+        parent_path: list[str],
+    ) -> list[ResolvedMappingEntry]:
+        return _resolved_mapping_entries(self, mappings, parent_context, parent_path)
 
     def _walk_singlemodule_subtree(
         self: VariablesAnalyzer,

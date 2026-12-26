@@ -16,7 +16,7 @@ from sattlint.parser_api import BasePicture
 
 from ...reporting.variables_report import DATATYPE_FIELD_ANALYSIS_KINDS, VariablesReport
 from ..framework import AnalysisContext, published_variable_analyzer
-from ..variables import VariablesAnalyzer
+from ..shared.published_facts import field_usage_evidence
 from ..variables import analyze_variables as _analyze_variables_impl
 
 __all__ = ["analyze_datatype_fields", "run"]
@@ -43,13 +43,11 @@ def analyze_datatype_fields(
     for later checks.
     """
     shared_artifacts = analysis_context.shared_artifacts if analysis_context is not None else None
-    published = published_variable_analyzer(None if shared_artifacts is None else shared_artifacts.variable_analyzer)
-    if (
-        isinstance(published, VariablesAnalyzer)
-        and published.bp is base_picture
-        and published.can_reuse_datatype_field_evidence
-    ):
-        return published.collect_datatype_field_report()
+    published_slot = None if shared_artifacts is None else shared_artifacts.variable_analyzer
+    evidence = field_usage_evidence(published_slot)
+    if evidence is not None and evidence.bp is base_picture and evidence.can_reuse_datatype_field_evidence:
+        return evidence.collect_datatype_field_report()
+    published = published_variable_analyzer(published_slot)
     reuse_published_slot = published is not None and not bool(getattr(published, "field_usage_only", False))
     # Field findings need usage flags and field paths, not the access graph,
     # per-access locations, or effect-flow edges. Run the source traversal in

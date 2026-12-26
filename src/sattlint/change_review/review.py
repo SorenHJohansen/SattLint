@@ -14,10 +14,11 @@ from datetime import UTC, datetime
 
 from ..parser_api import split_source_lines
 from ..utils.casefolding import identifier_key
+from . import review_work
 from ._code_model import BlockModel
 from ._project_view import ReviewDefinition
 from .facts import BlockContext, RelevanceResult, SymbolFact
-from .loader import VersionSnapshot
+from .loader import VersionSnapshot, version_definitions_by_key
 from .semantic_diff import ChangeChange
 from .source import SourceTextProvider
 from .structure import ReviewChangeGroup, group_changes
@@ -156,26 +157,51 @@ def _version_block(version: VersionSnapshot, identity: tuple[tuple[str, ...], st
 
 
 def _definition_map(version: VersionSnapshot) -> dict[tuple[str, ...], ReviewDefinition]:
-    definitions: dict[tuple[str, ...], ReviewDefinition] = {}
-    for definition in version.definitions:
-        key = tuple(identifier_key(segment) for segment in definition.canonical_path.split("."))
-        definitions.setdefault(key, definition)
-    return definitions
+    return dict(version_definitions_by_key(version))
 
 
 def _definition_source_map(
     provider: SourceTextProvider,
     version: VersionSnapshot,
+    *,
+    keys: set[tuple[str, ...]] | None = None,
 ) -> dict[tuple[str, ...], str]:
-    """Index the first assignment source for every produced definition key."""
+    """Index the first assignment source for each needed produced definition key.
+
+    With ``keys`` only those definition keys are sliced, using the code
+    model's producer index when it was built. Without ``keys`` every produced
+    key in block order is scanned, preserving the original whole-model query.
+    """
     sources: dict[tuple[str, ...], str] = {}
+    if keys is not None:
+        review_work.record_definition_source_keys(len(keys))
+        producer_index = version.code_model.producer_statements_by_key
+        if producer_index:
+            for key in keys:
+                statement = producer_index.get(key)
+                if statement is None or statement.span is None or statement.source_file is None:
+                    continue
+                review_work.record_definition_source_slice()
+                source = provider.snippet(
+                    statement.source_file,
+                    statement.span.start,
+                    statement.span.end,
+                    library=statement.source_library,
+                )
+                if source is not None:
+                    sources[key] = source
+            return sources
+    wanted = keys
     for block in version.code_model.blocks_by_key.values():
         for statement in block.statements:
             if statement.span is None or statement.source_file is None:
                 continue
             for key in statement.produced_keys:
+                if wanted is not None and key not in wanted:
+                    continue
                 if key in sources:
                     continue
+                review_work.record_definition_source_slice()
                 source = provider.snippet(
                     statement.source_file,
                     statement.span.start,
@@ -241,8 +267,18 @@ def _attach_variable_sources(
 ) -> tuple[SymbolFact, ...]:
     official_definitions = _definition_map(official)
     draft_definitions = _definition_map(draft)
-    official_sources = _definition_source_map(provider, official)
-    draft_sources = _definition_source_map(provider, draft)
+    official_keys = {
+        tuple(identifier_key(segment) for segment in fact.symbol.split("."))
+        for fact in variables
+        if fact.official_definition_source is None
+    }
+    draft_keys = {
+        tuple(identifier_key(segment) for segment in fact.symbol.split("."))
+        for fact in variables
+        if fact.draft_definition_source is None
+    }
+    official_sources = _definition_source_map(provider, official, keys=official_keys) if official_keys else {}
+    draft_sources = _definition_source_map(provider, draft, keys=draft_keys) if draft_keys else {}
     enriched: list[SymbolFact] = []
     for fact in variables:
         if fact.declaration_source is None:

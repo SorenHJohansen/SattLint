@@ -20,7 +20,7 @@ from sattline_parser.models.ast_model import (
     Variable,
 )
 
-from sattlint.analyzers import variables as variables_module
+from sattlint.analyzers.shared import foundation as foundation_module
 from sattlint.analyzers.shared._dependency_usage_facts import FactRef, StatementFact
 from sattlint.analyzers.shared.statement_sites import BlockKind
 from sattlint.analyzers.variables import IssueKind, VariablesAnalyzer, analyze_variables
@@ -44,7 +44,7 @@ from sattlint.reporting.variables_report import (
     UnsafeBooleanDefaultIssue,
     VariableIssue,
 )
-from sattlint.resolution import ScopeContext
+from sattlint.resolution import ContextBuilder, ScopeContext
 from sattlint.utils.casefolding import identifier_key
 from tests.helpers.variable_test_support import UsageStub as _UsageStub
 from tests.helpers.variable_test_support import hdr as _hdr
@@ -71,13 +71,43 @@ def _secure_facts(variable: Variable) -> secure_candidates_module.SecureCandidat
 
 
 def _declaring_context(*, moduleparameter_keys: set[str] | None = None) -> ScopeContext:
+    child = SingleModule(
+        header=_hdr("Unit"),
+        moduledef=None,
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        modulecode=None,
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[],
+        localvariables=[],
+        submodules=[child],
+        modulecode=None,
+        moduledef=None,
+    )
+    builder = ContextBuilder(base_picture)
+    context = builder.build_for_single(
+        child,
+        builder.build_for_basepicture(),
+        ["Root", "Unit"],
+        ["Root", "Unit"],
+    )
+    if moduleparameter_keys is None:
+        return context
     return ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root", "Unit"],
-        display_module_path=["Root", "Unit"],
-        moduleparameter_keys=frozenset(moduleparameter_keys or set()),
-        current_library=None,
+        session=context.session,
+        primary=context._primary,
+        fallback=context._fallback,
+        module_path=context.module_path,
+        display_module_path=context.display_module_path,
+        current_library=context.current_library,
+        current_file=context.current_file,
+        parent_context=context.parent_context,
+        moduleparameter_keys=frozenset(moduleparameter_keys),
     )
 
 
@@ -320,11 +350,11 @@ def test_artifact_index_skips_moduletype_instances_but_indexes_single_modules() 
     )
     index: dict[str, list[Variable]] = {}
 
-    variables_module._collect_module_vars_for_artifacts(instance, index)
-    variables_module._collect_module_vars_for_artifacts(object(), index)
+    foundation_module._collect_module_vars_for_artifacts(instance, index)
+    foundation_module._collect_module_vars_for_artifacts(object(), index)
     assert index == {}
 
-    variables_module._collect_module_vars_for_artifacts(single, index)
+    foundation_module._collect_module_vars_for_artifacts(single, index)
     assert [variable.name for variable in index[identifier_key("Flag")]] == ["Flag"]
 
 

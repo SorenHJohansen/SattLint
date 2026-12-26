@@ -18,10 +18,11 @@ An optional local absolute comparison against a baseline you pass with
 The generated scenarios include the simple single-type unit template and a
 parametric layered closure project with nested types, repeated instances, and
 repeated plus field-prefixed parameter mappings. Structural counts are recorded
-in the result JSON. A separate opt-in large fixture gate (``--large-fixture``)
-generates a large structural project with
-thousands of typedefs, contexts, and mappings; it is never part of the default
-CI run.
+in the result JSON. A default structural fixture gate generates a large structural project with
+hundreds of record and module-type definitions, thousands of contexts and
+mappings, and graphics companions. It runs in CI together with analyze,
+inspect modules, inspect mappings, and startup cache-readiness workloads, each
+under hard RSS and wall-clock ceilings.
 
 A separate fixture check analyzes the committed branch-heavy performance corpus
 and gates three things: peak RSS against ``--max-rss-mb`` (512 MB by default),
@@ -56,7 +57,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import sattlint
 from sattlint.analyzers.registry import get_selectable_analyzer_keys
@@ -73,6 +74,9 @@ from .generate_project import (
     generate_project,
     unit_name,
 )
+
+if TYPE_CHECKING:
+    from .post_adoption import PostAdoptionResult
 
 Mode = Literal["cold", "warm", "no_cache", "refresh_ast", "saved", "edit"]
 ShapeName = Literal["simple", "parametric"]
@@ -127,21 +131,28 @@ DEFAULT_CLOSURE_INSTANCES_PER_UNIT = 2
 DEFAULT_CLOSURE_NESTED_INSTANCES = 1
 DEFAULT_CLOSURE_TYPES_PER_UNIT = 24
 
-#: Opt-in large fixture shape. It generates 2,400 record and module typedefs
-#: and thousands of concrete contexts and mappings. It is intentionally excluded
-#: from default CI and run with ``--large-fixture`` on a local machine or nightly
-#: job.
-DEFAULT_LARGE_LAYERS = 3
-DEFAULT_LARGE_UNITS_PER_LAYER = 2
-DEFAULT_LARGE_INSTANCES_PER_UNIT = 1
-DEFAULT_LARGE_NESTED_INSTANCES = 1
-DEFAULT_LARGE_TYPES_PER_UNIT = 200
-DEFAULT_LARGE_BODY_REPETITIONS = 80
-DEFAULT_LARGE_MAX_RSS_MB = 4096.0
-DEFAULT_LARGE_MAX_SECONDS = 1800.0
-DEFAULT_LARGE_MIN_DEFINITIONS = 1000
-DEFAULT_LARGE_MIN_CONTEXTS = 1000
-DEFAULT_LARGE_MIN_MAPPING_LINKS = 1000
+#: Default structural fixture shape. It generates hundreds of record and
+#: module-type definitions, thousands of concrete contexts and mappings, and
+#: graphics companions. The gate runs in every benchmark CI job together with
+#: analyze, inspect, and startup workloads; an optional larger shape can still
+#: be selected with the --large-* options for local profiling.
+DEFAULT_LARGE_LAYERS = 2
+DEFAULT_LARGE_UNITS_PER_LAYER = 1
+DEFAULT_LARGE_INSTANCES_PER_UNIT = 4
+DEFAULT_LARGE_NESTED_INSTANCES = 3
+DEFAULT_LARGE_TYPES_PER_UNIT = 300
+DEFAULT_LARGE_BODY_REPETITIONS = 1
+DEFAULT_LARGE_GRAPHICS_COMPANIONS = 2
+DEFAULT_LARGE_MAX_RSS_MB = 1024.0
+DEFAULT_LARGE_MAX_SECONDS = 120.0
+DEFAULT_LARGE_INSPECT_MAX_SECONDS = 45.0
+DEFAULT_LARGE_STARTUP_MAX_SECONDS = 15.0
+DEFAULT_LARGE_MIN_DEFINITIONS = 400
+DEFAULT_LARGE_MIN_RECORD_DEFINITIONS = 400
+DEFAULT_LARGE_MIN_CONTEXTS = 3000
+DEFAULT_LARGE_MIN_MAPPING_LINKS = 3000
+DEFAULT_LARGE_MIN_UNIQUE_LINKS = 1000
+DEFAULT_LARGE_MIN_GRAPHICS_COMPANIONS = 2
 
 #: Minimum finding counts by kind for the branch-heavy fixture. The fixture is
 #: deterministic, so a zero or sharply lower count means an analyzer stopped
@@ -420,8 +431,17 @@ class LargeFixtureRun:
 
 
 @dataclass(frozen=True, slots=True)
+class StructuralServiceRun:
+    """One bounded inspect or startup command over the structural fixture."""
+
+    peak_kb: int | None
+    elapsed_ms: float
+    ready: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class LargeFixtureCheck:
-    """RSS, wall-clock, and structure gates for the opt-in fixture."""
+    """RSS, wall-clock, structure, and query gates for the structural fixture."""
 
     structure: StructuralCounts
     runs: Mapping[Mode, LargeFixtureRun]
@@ -431,29 +451,63 @@ class LargeFixtureCheck:
     min_contexts: int
     min_mapping_links: int
     min_unique_links: int
+    min_record_definitions: int = 0
+    min_graphics_companions: int = 0
+    inspect_modules: StructuralServiceRun | None = None
+    inspect_mappings: StructuralServiceRun | None = None
+    startup: StructuralServiceRun | None = None
+    inspect_time_limit_seconds: float = 0.0
+    startup_time_limit_seconds: float = 0.0
 
     @property
     def ordered_runs(self) -> tuple[tuple[Mode, LargeFixtureRun], ...]:
         return tuple((mode, self.runs[mode]) for mode in LARGE_MODES if mode in self.runs)
 
     @property
+    def service_runs(self) -> tuple[StructuralServiceRun | None, ...]:
+        return (self.inspect_modules, self.inspect_mappings, self.startup)
+
+    @property
     def structure_passed(self) -> bool:
         return (
             self.structure.targets >= 1
             and self.structure.module_type_definitions >= self.min_definitions
+            and self.structure.record_definitions >= self.min_record_definitions
             and self.structure.concrete_contexts >= self.min_contexts
             and self.structure.mapping_links >= self.min_mapping_links
             and self.structure.unique_mapping_links >= self.min_unique_links
+            and self.structure.graphics_companions >= self.min_graphics_companions
             and self.structure.expected_findings > 0
         )
 
     @property
     def rss_passed(self) -> bool:
-        return all(run.peak_kb is None or run.peak_kb / 1024.0 <= self.rss_limit_mb for _mode, run in self.ordered_runs)
+        analyze_rss = all(
+            run.peak_kb is None or run.peak_kb / 1024.0 <= self.rss_limit_mb for _mode, run in self.ordered_runs
+        )
+        service_rss = all(
+            run is None or run.peak_kb is None or run.peak_kb / 1024.0 <= self.rss_limit_mb for run in self.service_runs
+        )
+        return analyze_rss and service_rss
 
     @property
     def time_passed(self) -> bool:
-        return all(run.elapsed_ms <= self.time_limit_seconds * 1000.0 for _mode, run in self.ordered_runs)
+        analyze_time = all(run.elapsed_ms <= self.time_limit_seconds * 1000.0 for _mode, run in self.ordered_runs)
+        inspect_time = all(
+            run is None or run.elapsed_ms <= self.inspect_time_limit_seconds * 1000.0
+            for run in (self.inspect_modules, self.inspect_mappings)
+        )
+        startup_time = self.startup is None or self.startup.elapsed_ms <= self.startup_time_limit_seconds * 1000.0
+        return analyze_time and inspect_time and startup_time
+
+    @property
+    def services_present(self) -> bool:
+        return (
+            self.inspect_modules is not None
+            and self.inspect_mappings is not None
+            and self.startup is not None
+            and self.startup.ready
+        )
 
     @property
     def runs_present(self) -> bool:
@@ -461,7 +515,13 @@ class LargeFixtureCheck:
 
     @property
     def passed(self) -> bool:
-        return self.runs_present and self.structure_passed and self.rss_passed and self.time_passed
+        return (
+            self.runs_present
+            and self.services_present
+            and self.structure_passed
+            and self.rss_passed
+            and self.time_passed
+        )
 
 
 def _positive_int(value: str) -> int:
@@ -563,24 +623,40 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json-out", type=Path, help="Write the full result document to this path.")
     parser.add_argument("--keep-work-dir", action="store_true", help="Keep the generated projects and caches.")
     parser.add_argument("--self-check", action="store_true", help="Check the ratio gate against synthetic timings.")
+    parser.add_argument(
+        "--post-adoption",
+        action="store_true",
+        help="Also run the post-adoption parser-system benchmark scenarios.",
+    )
     parser.add_argument("--closure-layers", type=_positive_int, default=DEFAULT_CLOSURE_LAYERS)
     parser.add_argument("--closure-units-per-layer", type=_positive_int, default=DEFAULT_CLOSURE_UNITS_PER_LAYER)
     parser.add_argument("--closure-instances-per-unit", type=_positive_int, default=DEFAULT_CLOSURE_INSTANCES_PER_UNIT)
     parser.add_argument("--closure-nested-instances", type=_positive_int, default=DEFAULT_CLOSURE_NESTED_INSTANCES)
     parser.add_argument("--closure-types-per-unit", type=_positive_int, default=DEFAULT_CLOSURE_TYPES_PER_UNIT)
-    parser.add_argument(
-        "--large-fixture",
-        action="store_true",
-        help="Also run the opt-in generated large structural fixture.",
-    )
     parser.add_argument("--large-layers", type=_positive_int, default=DEFAULT_LARGE_LAYERS)
     parser.add_argument("--large-units-per-layer", type=_positive_int, default=DEFAULT_LARGE_UNITS_PER_LAYER)
     parser.add_argument("--large-instances-per-unit", type=_positive_int, default=DEFAULT_LARGE_INSTANCES_PER_UNIT)
     parser.add_argument("--large-nested-instances", type=_positive_int, default=DEFAULT_LARGE_NESTED_INSTANCES)
     parser.add_argument("--large-types-per-unit", type=_positive_int, default=DEFAULT_LARGE_TYPES_PER_UNIT)
     parser.add_argument("--large-body-repetitions", type=_positive_int, default=DEFAULT_LARGE_BODY_REPETITIONS)
+    parser.add_argument(
+        "--large-graphics-companions",
+        type=_positive_int,
+        default=DEFAULT_LARGE_GRAPHICS_COMPANIONS,
+        help="Units in the structural fixture that receive a graphics companion.",
+    )
     parser.add_argument("--large-max-rss-mb", type=_positive_float, default=DEFAULT_LARGE_MAX_RSS_MB)
     parser.add_argument("--large-max-seconds", type=_positive_float, default=DEFAULT_LARGE_MAX_SECONDS)
+    parser.add_argument(
+        "--large-inspect-max-seconds",
+        type=_positive_float,
+        default=DEFAULT_LARGE_INSPECT_MAX_SECONDS,
+    )
+    parser.add_argument(
+        "--large-startup-max-seconds",
+        type=_positive_float,
+        default=DEFAULT_LARGE_STARTUP_MAX_SECONDS,
+    )
     return parser
 
 
@@ -744,6 +820,13 @@ def _assert_correct(document: Mapping[str, object], generated: GeneratedProject)
     failures = document.get("failures")
     if isinstance(failures, list) and cast(list[object], failures):
         raise BenchmarkError(f"analysis reported {len(cast(list[object], failures))} target failures")
+    if "status" in document and document.get("status") != "ok":
+        raise BenchmarkError(f"analysis status was {document.get('status')!r}, expected 'ok'")
+    completeness = summary.get("completeness")
+    if isinstance(completeness, dict):
+        failed = cast(dict[object, object], completeness).get("failed")
+        if isinstance(failed, list) and cast(list[object], failed):
+            raise BenchmarkError(f"analysis completeness reported failed targets: {failed!r}")
     if generated.shape == "parametric":
         if observed_findings < generated.expected_findings:
             raise BenchmarkError(
@@ -827,14 +910,14 @@ def _read_vm_hwm_kb(pid: int) -> int | None:
     return None
 
 
-def _run_with_rss(
+def _run_capped_command(
     command: Sequence[str],
     *,
     cwd: Path,
     env: Mapping[str, str],
     timeout: float,
-) -> tuple[int | None, float, Mapping[str, object]]:
-    """Run one analysis, returning peak RSS in kilobytes, wall time, and JSON output.
+) -> tuple[int | None, float, str, str]:
+    """Run one command, returning peak RSS in kilobytes, wall time, stdout, stderr.
 
     The child writes to temporary files rather than pipes, so a large finding
     payload cannot fill a pipe while the parent is polling the high-water mark.
@@ -859,7 +942,7 @@ def _run_with_rss(
                 if time.perf_counter() - started > timeout:
                     process.kill()
                     process.wait()
-                    raise BenchmarkError(f"analysis timed out after {timeout:.0f} seconds: {' '.join(command)}")
+                    raise BenchmarkError(f"command timed out after {timeout:.0f} seconds: {' '.join(command)}")
                 time.sleep(0.02)
         finally:
             if process.poll() is None:
@@ -873,12 +956,24 @@ def _run_with_rss(
 
     if process.returncode != 0:
         tail = "\n".join((stderr or stdout).strip().splitlines()[-8:])
-        raise BenchmarkError(f"analysis exited {process.returncode}:\n{tail}")
+        raise BenchmarkError(f"command exited {process.returncode}:\n{tail}")
+    return (peak_kb if sampled else None), elapsed_ms, stdout, stderr
+
+
+def _run_with_rss(
+    command: Sequence[str],
+    *,
+    cwd: Path,
+    env: Mapping[str, str],
+    timeout: float,
+) -> tuple[int | None, float, Mapping[str, object]]:
+    """Run one analysis, returning peak RSS in kilobytes, wall time, and JSON output."""
+    peak_kb, elapsed_ms, stdout, _stderr = _run_capped_command(command, cwd=cwd, env=env, timeout=timeout)
     try:
         payload = json.loads(stdout)
     except json.JSONDecodeError as error:
         raise BenchmarkError("analysis output was not JSON") from error
-    return (peak_kb if sampled else None), elapsed_ms, _mapping(payload, "analysis output")
+    return peak_kb, elapsed_ms, _mapping(payload, "analysis output")
 
 
 def _cache_stats(env: Mapping[str, str]) -> CacheStats:
@@ -1224,7 +1319,63 @@ def _large_fixture_shape(args: argparse.Namespace) -> ParametricShape:
         nested_instances=args.large_nested_instances,
         body_repetitions=args.large_body_repetitions,
         types_per_unit=args.large_types_per_unit,
+        graphics_companions=args.large_graphics_companions,
     )
+
+
+def _structural_target(shape: ParametricShape) -> str:
+    return f"Layer{shape.layers - 1}Unit0"
+
+
+def _assert_inspect_output(
+    payload: Mapping[str, object],
+    *,
+    command: str,
+    target: str,
+    minimum_count: int,
+) -> None:
+    if payload.get("command") != command:
+        raise BenchmarkError(f"unexpected inspect command in output: {payload.get('command')!r}")
+    if payload.get("target") != target:
+        raise BenchmarkError(f"inspect target was {payload.get('target')!r}, expected {target!r}")
+    records = payload.get("records")
+    if not isinstance(records, list):
+        raise BenchmarkError(f"{command} records must be a JSON array")
+    count = _int_field(payload, "count", command)
+    if count != len(cast(list[object], records)):
+        raise BenchmarkError(f"{command} count {count} does not match {len(cast(list[object], records))} records")
+    if count < minimum_count:
+        raise BenchmarkError(f"{command} returned {count} records, expected at least {minimum_count}")
+
+
+def _startup_probe_script() -> str:
+    return """\
+import json
+import sys
+from pathlib import Path
+
+from sattlint.application import project as project_application
+from sattlint.cli._project import effective_project_config, resolve_project_file
+
+loaded = []
+lines = []
+cfg = effective_project_config(resolve_project_file(str(Path(sys.argv[1]).resolve())), quiet=True)
+
+def fail_load(*_args, **kwargs):
+    loaded.append(kwargs.get("target_name"))
+    raise RuntimeError("project open must not eagerly load targets")
+
+project_application.load_project = fail_load
+diagnostics = project_application.startup_cache_diagnostics(cfg)
+lines.append(diagnostics.format_line())
+print(json.dumps({
+    "ok": diagnostics.refresh_ast_ran is False,
+    "loaded": loaded,
+    "lines": lines,
+    "parser_cache_enabled": diagnostics.parser_cache.enabled,
+    "parser_cache_identity": diagnostics.parser_cache.identity_digest,
+}))
+"""
 
 
 def _measure_large_fixture(
@@ -1233,10 +1384,11 @@ def _measure_large_fixture(
     *,
     source_root: Path,
 ) -> LargeFixtureCheck:
-    """Generate and measure the opt-in large structural fixture."""
+    """Generate and measure the default structural fixture."""
+    shape = _large_fixture_shape(args)
     generated = generate_parametric_project(
         work_dir / "large" / "project",
-        shape=_large_fixture_shape(args),
+        shape=shape,
     )
     env = _isolated_env(work_dir / "large" / "env", source_root)
     runs: dict[Mode, LargeFixtureRun] = {}
@@ -1253,6 +1405,77 @@ def _measure_large_fixture(
             elapsed_ms=elapsed_ms,
             cache_stats=_cache_stats(env),
         )
+        print(
+            f"large {mode}: {elapsed_ms:.1f} ms" + ("" if peak_kb is None else f" peak {peak_kb / 1024.0:.1f} MB"),
+            file=sys.stderr,
+            flush=True,
+        )
+
+    target = _structural_target(shape)
+    inspect_runs: dict[str, StructuralServiceRun] = {}
+    minimums = {
+        "modules": max(1, generated.structure.concrete_contexts // 2),
+        "mappings": max(1, generated.structure.mapping_links // 2),
+    }
+    for subcommand in ("modules", "mappings"):
+        peak_kb, elapsed_ms, stdout, _stderr = _run_capped_command(
+            [
+                sys.executable,
+                "-m",
+                "sattlint",
+                "inspect",
+                subcommand,
+                "--project",
+                str(generated.project_file),
+                "--target",
+                target,
+                "--format",
+                "json",
+                "--quiet",
+            ],
+            cwd=generated.root,
+            env=env,
+            timeout=args.large_inspect_max_seconds,
+        )
+        try:
+            payload = json.loads(stdout)
+        except json.JSONDecodeError as error:
+            raise BenchmarkError(f"inspect {subcommand} output was not JSON") from error
+        inspect_payload = _mapping(payload, f"inspect {subcommand} output")
+        _assert_inspect_output(
+            inspect_payload,
+            command=f"inspect {subcommand}",
+            target=target,
+            minimum_count=minimums[subcommand],
+        )
+        inspect_runs[subcommand] = StructuralServiceRun(peak_kb=peak_kb, elapsed_ms=elapsed_ms)
+        print(
+            f"large inspect {subcommand}: {elapsed_ms:.1f} ms"
+            + ("" if peak_kb is None else f" peak {peak_kb / 1024.0:.1f} MB"),
+            file=sys.stderr,
+            flush=True,
+        )
+
+    peak_kb, elapsed_ms, stdout, _stderr = _run_capped_command(
+        [sys.executable, "-c", _startup_probe_script(), str(generated.project_file)],
+        cwd=generated.root,
+        env=env,
+        timeout=args.large_startup_max_seconds,
+    )
+    try:
+        startup_payload = _mapping(json.loads(stdout), "startup probe output")
+    except json.JSONDecodeError as error:
+        raise BenchmarkError("startup probe output was not JSON") from error
+    startup_ready = bool(startup_payload.get("ok")) and not startup_payload.get("loaded")
+    startup_run = StructuralServiceRun(peak_kb=peak_kb, elapsed_ms=elapsed_ms, ready=startup_ready)
+    print(
+        f"large startup: {elapsed_ms:.1f} ms"
+        + ("" if peak_kb is None else f" peak {peak_kb / 1024.0:.1f} MB")
+        + f" ready={startup_ready}",
+        file=sys.stderr,
+        flush=True,
+    )
+
     return _large_fixture_check(
         generated.structure,
         runs,
@@ -1261,7 +1484,14 @@ def _measure_large_fixture(
         min_definitions=DEFAULT_LARGE_MIN_DEFINITIONS,
         min_contexts=DEFAULT_LARGE_MIN_CONTEXTS,
         min_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
-        min_unique_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
+        min_unique_links=DEFAULT_LARGE_MIN_UNIQUE_LINKS,
+        min_record_definitions=DEFAULT_LARGE_MIN_RECORD_DEFINITIONS,
+        min_graphics_companions=DEFAULT_LARGE_MIN_GRAPHICS_COMPANIONS,
+        inspect_modules=inspect_runs["modules"],
+        inspect_mappings=inspect_runs["mappings"],
+        startup=startup_run,
+        inspect_time_limit_seconds=args.large_inspect_max_seconds,
+        startup_time_limit_seconds=args.large_startup_max_seconds,
     )
 
 
@@ -1275,6 +1505,13 @@ def _large_fixture_check(
     min_contexts: int,
     min_mapping_links: int,
     min_unique_links: int,
+    min_record_definitions: int = 0,
+    min_graphics_companions: int = 0,
+    inspect_modules: StructuralServiceRun | None = None,
+    inspect_mappings: StructuralServiceRun | None = None,
+    startup: StructuralServiceRun | None = None,
+    inspect_time_limit_seconds: float = 0.0,
+    startup_time_limit_seconds: float = 0.0,
 ) -> LargeFixtureCheck:
     return LargeFixtureCheck(
         structure=structure,
@@ -1285,6 +1522,13 @@ def _large_fixture_check(
         min_contexts=min_contexts,
         min_mapping_links=min_mapping_links,
         min_unique_links=min_unique_links,
+        min_record_definitions=min_record_definitions,
+        min_graphics_companions=min_graphics_companions,
+        inspect_modules=inspect_modules,
+        inspect_mappings=inspect_mappings,
+        startup=startup,
+        inspect_time_limit_seconds=inspect_time_limit_seconds,
+        startup_time_limit_seconds=startup_time_limit_seconds,
     )
 
 
@@ -1294,8 +1538,6 @@ def _run_large_fixture_check(
     *,
     source_root: Path,
 ) -> LargeFixtureCheck:
-    if not args.large_fixture:
-        raise BenchmarkError("the large fixture check is only run with --large-fixture")
     return _measure_large_fixture(work_dir, args, source_root=source_root)
 
 
@@ -1792,11 +2034,27 @@ def _document(
                 }
                 for mode, run in large_check.ordered_runs
             },
+            "services": {
+                name: None
+                if run is None
+                else {
+                    "peak_kb": run.peak_kb,
+                    "elapsed_ms": round(run.elapsed_ms, 3),
+                    "ready": run.ready,
+                }
+                for name, run in (
+                    ("inspect_modules", large_check.inspect_modules),
+                    ("inspect_mappings", large_check.inspect_mappings),
+                    ("startup", large_check.startup),
+                )
+            },
             "structure": {
                 "min_definitions": large_check.min_definitions,
+                "min_record_definitions": large_check.min_record_definitions,
                 "min_contexts": large_check.min_contexts,
                 "min_mapping_links": large_check.min_mapping_links,
                 "min_unique_links": large_check.min_unique_links,
+                "min_graphics_companions": large_check.min_graphics_companions,
                 "passed": large_check.structure_passed,
             },
             "rss": {
@@ -1805,8 +2063,11 @@ def _document(
             },
             "wall_time": {
                 "limit_seconds": large_check.time_limit_seconds,
+                "inspect_limit_seconds": large_check.inspect_time_limit_seconds,
+                "startup_limit_seconds": large_check.startup_time_limit_seconds,
                 "passed": large_check.time_passed,
             },
+            "services_passed": large_check.services_present,
             "passed": large_check.passed,
         }
     return {
@@ -1875,13 +2136,15 @@ def _print_library_gates(check: LibraryFixtureCheck) -> None:
 
 
 def _print_large_gates(check: LargeFixtureCheck) -> None:
-    print("Large fixture gates:")
+    print("Structural fixture gates:")
     print(
         f"  structure: targets={check.structure.targets} "
         f"module_type_definitions={check.structure.module_type_definitions} "
+        f"record_definitions={check.structure.record_definitions} "
         f"concrete_contexts={check.structure.concrete_contexts} "
         f"mapping_links={check.structure.mapping_links} "
         f"unique_mapping_links={check.structure.unique_mapping_links} "
+        f"graphics_companions={check.structure.graphics_companions} "
         f"{'PASS' if check.structure_passed else 'FAIL'}"
     )
     for mode, run in check.ordered_runs:
@@ -1893,9 +2156,25 @@ def _print_large_gates(check: LargeFixtureCheck) -> None:
             f"ast_entries={run.cache_stats.ast_entries} "
             f"report_entries={run.cache_stats.report_entries}"
         )
+    for name, run, time_limit in (
+        ("inspect modules", check.inspect_modules, check.inspect_time_limit_seconds),
+        ("inspect mappings", check.inspect_mappings, check.inspect_time_limit_seconds),
+        ("startup", check.startup, check.startup_time_limit_seconds),
+    ):
+        if run is None:
+            print(f"  {name:<16} missing FAIL")
+            continue
+        peak_mb = None if run.peak_kb is None else run.peak_kb / 1024.0
+        peak = "unavailable" if peak_mb is None else f"{peak_mb:8.1f} MB"
+        print(
+            f"  {name:<16} RSS {peak:>12}  limit {check.rss_limit_mb:8.1f} MB  "
+            f"time {run.elapsed_ms / 1000.0:8.1f} s  limit {time_limit:8.1f} s  "
+            f"ready={run.ready}"
+        )
     print(
         f"  rss {'PASS' if check.rss_passed else 'FAIL'}  "
         f"wall {'PASS' if check.time_passed else 'FAIL'}  "
+        f"services {'PASS' if check.services_present else 'FAIL'}  "
         f"result {'PASS' if check.passed else 'FAIL'}"
     )
 
@@ -2114,9 +2393,11 @@ def _self_check_generators() -> None:
         expected_counts = {
             "targets": 1,
             "module_type_definitions": 4,
+            "record_definitions": 4,
             "concrete_contexts": 4,
             "mapping_links": 12,
             "unique_mapping_links": 12,
+            "graphics_companions": 0,
             "expected_findings": 15,
         }
         if param_first.structure.as_dict() != expected_counts:
@@ -2141,9 +2422,11 @@ def _self_check_large_fixture_gates() -> None:
     structure = StructuralCounts(
         targets=2,
         module_type_definitions=DEFAULT_LARGE_MIN_DEFINITIONS + 1,
+        record_definitions=DEFAULT_LARGE_MIN_RECORD_DEFINITIONS + 1,
         concrete_contexts=DEFAULT_LARGE_MIN_CONTEXTS + 1,
         mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS + 1,
         unique_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS + 1,
+        graphics_companions=DEFAULT_LARGE_MIN_GRAPHICS_COMPANIONS,
         expected_findings=10,
     )
     stats = CacheStats(
@@ -2158,8 +2441,18 @@ def _self_check_large_fixture_gates() -> None:
     runs: dict[Mode, LargeFixtureRun] = {
         mode: LargeFixtureRun(peak_kb=100 * 1024, elapsed_ms=1000.0, cache_stats=stats) for mode in LARGE_MODES
     }
+    inspect_modules = StructuralServiceRun(peak_kb=100 * 1024, elapsed_ms=1000.0)
+    inspect_mappings = StructuralServiceRun(peak_kb=100 * 1024, elapsed_ms=1000.0)
+    startup = StructuralServiceRun(peak_kb=64 * 1024, elapsed_ms=500.0, ready=True)
 
-    def checked(structure_counts: StructuralCounts, runs_by_mode: Mapping[Mode, LargeFixtureRun]) -> LargeFixtureCheck:
+    def checked(
+        structure_counts: StructuralCounts,
+        runs_by_mode: Mapping[Mode, LargeFixtureRun],
+        *,
+        inspect_modules_run: StructuralServiceRun = inspect_modules,
+        inspect_mappings_run: StructuralServiceRun = inspect_mappings,
+        startup_run: StructuralServiceRun = startup,
+    ) -> LargeFixtureCheck:
         return _large_fixture_check(
             structure_counts,
             runs_by_mode,
@@ -2168,25 +2461,34 @@ def _self_check_large_fixture_gates() -> None:
             min_definitions=DEFAULT_LARGE_MIN_DEFINITIONS,
             min_contexts=DEFAULT_LARGE_MIN_CONTEXTS,
             min_mapping_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
-            min_unique_links=DEFAULT_LARGE_MIN_MAPPING_LINKS,
+            min_unique_links=DEFAULT_LARGE_MIN_UNIQUE_LINKS,
+            min_record_definitions=DEFAULT_LARGE_MIN_RECORD_DEFINITIONS,
+            min_graphics_companions=DEFAULT_LARGE_MIN_GRAPHICS_COMPANIONS,
+            inspect_modules=inspect_modules_run,
+            inspect_mappings=inspect_mappings_run,
+            startup=startup_run,
+            inspect_time_limit_seconds=DEFAULT_LARGE_INSPECT_MAX_SECONDS,
+            startup_time_limit_seconds=DEFAULT_LARGE_STARTUP_MAX_SECONDS,
         )
 
     within = checked(structure, runs)
     if not within.passed:
-        raise BenchmarkError("the large fixture gates must pass within their thresholds")
+        raise BenchmarkError("the structural fixture gates must pass within their thresholds")
     low_structure = checked(
         StructuralCounts(
             targets=1,
             module_type_definitions=1,
+            record_definitions=1,
             concrete_contexts=1,
             mapping_links=1,
             unique_mapping_links=1,
+            graphics_companions=0,
             expected_findings=1,
         ),
         runs,
     )
     if low_structure.structure_passed:
-        raise BenchmarkError("the large fixture structure gate must fail below its thresholds")
+        raise BenchmarkError("the structural fixture structure gate must fail below its thresholds")
     over_rss = checked(
         structure,
         {
@@ -2199,7 +2501,7 @@ def _self_check_large_fixture_gates() -> None:
         },
     )
     if over_rss.rss_passed:
-        raise BenchmarkError("the large fixture RSS gate must fail above its limit")
+        raise BenchmarkError("the structural fixture RSS gate must fail above its limit")
     over_time = checked(
         structure,
         {
@@ -2212,10 +2514,38 @@ def _self_check_large_fixture_gates() -> None:
         },
     )
     if over_time.time_passed:
-        raise BenchmarkError("the large fixture wall-time gate must fail above its limit")
+        raise BenchmarkError("the structural fixture wall-time gate must fail above its limit")
     missing_run = checked(structure, {"cold": runs["cold"]})
     if missing_run.passed:
-        raise BenchmarkError("the large fixture gate must fail when a measured mode is missing")
+        raise BenchmarkError("the structural fixture gate must fail when a measured mode is missing")
+    over_inspect_time = checked(
+        structure,
+        runs,
+        inspect_modules_run=StructuralServiceRun(
+            peak_kb=100 * 1024,
+            elapsed_ms=DEFAULT_LARGE_INSPECT_MAX_SECONDS * 1000.0 + 1.0,
+        ),
+    )
+    if over_inspect_time.time_passed:
+        raise BenchmarkError("the inspect wall-time gate must fail above its limit")
+    over_startup_rss = checked(
+        structure,
+        runs,
+        startup_run=StructuralServiceRun(
+            peak_kb=int(DEFAULT_LARGE_MAX_RSS_MB * 1024) + 1024,
+            elapsed_ms=100.0,
+            ready=True,
+        ),
+    )
+    if over_startup_rss.rss_passed:
+        raise BenchmarkError("the startup RSS gate must fail above its limit")
+    eager_startup = checked(
+        structure,
+        runs,
+        startup_run=StructuralServiceRun(peak_kb=64 * 1024, elapsed_ms=100.0, ready=False),
+    )
+    if eager_startup.passed:
+        raise BenchmarkError("the startup gate must fail when the cache refresh loads targets")
 
 
 def _self_check_fixture_gates() -> None:
@@ -2559,6 +2889,26 @@ def _run_self_check() -> int:
     return 0
 
 
+def _run_post_adoption(args: argparse.Namespace, work_dir: Path) -> PostAdoptionResult | None:
+    if not args.post_adoption:
+        return None
+    from .post_adoption import run_post_adoption_benchmark  # noqa: PLC0415
+
+    return run_post_adoption_benchmark(
+        work_dir / "post-adoption",
+        timeout=args.timeout,
+        source_root=_sattlint_source_root(),
+    )
+
+
+def _print_post_adoption(result: PostAdoptionResult | None) -> None:
+    if result is None:
+        return
+    from .post_adoption import print_result  # noqa: PLC0415
+
+    print_result(result)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.self_check:
@@ -2590,15 +2940,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             "max_library_rss_mb": args.max_library_rss_mb,
             "max_library_seconds": args.max_library_seconds,
             "analyzer_tolerance": args.analyzer_tolerance,
-            "large_fixture": args.large_fixture,
             "large_layers": args.large_layers,
             "large_units_per_layer": args.large_units_per_layer,
             "large_instances_per_unit": args.large_instances_per_unit,
             "large_nested_instances": args.large_nested_instances,
             "large_types_per_unit": args.large_types_per_unit,
             "large_body_repetitions": args.large_body_repetitions,
+            "large_graphics_companions": args.large_graphics_companions,
             "large_max_rss_mb": args.large_max_rss_mb,
             "large_max_seconds": args.large_max_seconds,
+            "large_inspect_max_seconds": args.large_inspect_max_seconds,
+            "large_startup_max_seconds": args.large_startup_max_seconds,
         }
         budget = None if args.update_analyzer_budget else _load_analyzer_budget(ANALYZER_BUDGET_PATH)
         _check_analyzer_coverage(budget)
@@ -2616,11 +2968,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         fixture_check = _run_fixture_check(args, work_dir, source_root=_sattlint_source_root())
         library_check = _run_library_fixture_check(args, work_dir, source_root=_sattlint_source_root())
-        large_check = (
-            _run_large_fixture_check(args, work_dir, source_root=_sattlint_source_root())
-            if args.large_fixture
-            else None
-        )
+        large_check = _run_large_fixture_check(args, work_dir, source_root=_sattlint_source_root())
         metadata = _metadata(measurements, load_start=load_start, load_end=_load_average())
         ratios = _ratio_checks(measurements, limits)
         absolute = (
@@ -2639,7 +2987,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             and all(check.passed for check in absolute)
             and fixture_check.passed
             and library_check.passed
-            and (large_check is None or large_check.passed)
+            and large_check.passed
         )
 
         if args.update_baseline:
@@ -2660,6 +3008,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             print(f"baseline written to {args.baseline}")
 
+        post_adoption_result = _run_post_adoption(args, work_dir)
+
         if args.json_out is not None:
             result = _document(
                 measurements,
@@ -2678,6 +3028,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     for check in absolute
                 ],
             }
+            if post_adoption_result is not None:
+                result["post_adoption"] = post_adoption_result.as_dict()
             result["passed"] = passed
             _write_json(args.json_out, result)
 
@@ -2692,6 +3044,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             large_check,
             repeats=args.repeats,
         )
+        _print_post_adoption(post_adoption_result)
         print("PASS" if passed else "FAIL")
         completed = True
         return 0 if passed else 1

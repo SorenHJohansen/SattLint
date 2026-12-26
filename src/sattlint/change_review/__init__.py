@@ -20,15 +20,23 @@ per-module semantic code model as the source of truth.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..config.types import ConfigDict
+from ..core import profiling as profiling_module
+from ..core.instrumentation import (
+    instrumentation_session,
+    record_counter_stage_timings,
+    track_stage,
+)
+from ..models.measurements import CounterSnapshot, PipelineStage, StageTimings
 from .artifacts import write_review_artifact
 from .facts import BlockContext, ChangeSemanticContext, RelevanceResult, SymbolFact
 from .impact import compute_relevance
-from .loader import VersionSnapshot, load_version_snapshot
+from .loader import VersionSnapshot, load_version_snapshot, review_target_source_problem
 from .review import ChangeReview, ReviewContextBlock, build_change_review
+from .review_work import ReviewWorkCounts, measure_review_work
 from .semantic_diff import ChangeChange, ChangeKind, SourceLocation, compute_semantic_diff
 from .serialization.html_serializer import review_to_html
 from .serialization.json_serializer import review_to_json
@@ -43,6 +51,7 @@ __all__ = [
     "ChangeSemanticContext",
     "RelevanceResult",
     "ReviewContextBlock",
+    "ReviewWorkCounts",
     "SourceLocation",
     "SymbolFact",
     "VersionSnapshot",
@@ -51,6 +60,7 @@ __all__ = [
     "compute_semantic_diff",
     "generate_change_review",
     "load_version_snapshot",
+    "review_target_source_problem",
     "review_to_html",
     "review_to_json",
     "review_to_markdown",
@@ -62,6 +72,9 @@ __all__ = [
 class ChangeReviewResult:
     review: ChangeReview
     html_path: Path
+    stage_timings: StageTimings = field(default_factory=StageTimings)
+    counters: CounterSnapshot = field(default_factory=CounterSnapshot)
+    work_counts: ReviewWorkCounts = field(default_factory=ReviewWorkCounts)
 
 
 def _build_snippet_provider(official: VersionSnapshot, draft: VersionSnapshot) -> SourceTextProvider:
@@ -90,28 +103,54 @@ def generate_change_review(
     """Load both versions, diff them semantically, and write the HTML report.
 
     Official and draft snapshots are each parsed once and reused for the
-    semantic diff, relevance analysis, and context extraction. No static
+    semantic diff, relevance analysis, and context extraction. A target without
+    a draft ``.s`` source is rejected before either version is parsed. No static
     analyzers are invoked.
     """
-    official = load_version_snapshot(cfg, program_name, mode="official")
-    draft = load_version_snapshot(cfg, program_name, mode="draft")
-    provider = _build_snippet_provider(official, draft)
-    snippet_fn = _snippet_fn(provider)
+    source_problem = review_target_source_problem(cfg, program_name)
+    if source_problem is not None:
+        raise ValueError(source_problem)
+    with instrumentation_session() as instrumentation, measure_review_work() as work_counts:
+        official = load_version_snapshot(cfg, program_name, mode="official")
+        draft = load_version_snapshot(cfg, program_name, mode="draft")
+        provider = _build_snippet_provider(official, draft)
+        snippet_fn = _snippet_fn(provider)
 
-    changes = compute_semantic_diff(official, draft, snippet_fn=snippet_fn)
-    relevance = compute_relevance(official, draft, changes)
-    review = build_change_review(
-        official,
-        draft,
-        changes,
-        relevance,
-        snippet_provider=provider,
-    )
-    html_path, metadata_size = write_review_artifact(review, output_dir)
-    artifact_size = html_path.stat().st_size
-    stats = replace(
-        review.size_stats,
-        artifact_size=artifact_size,
-        metadata_size=metadata_size,
-    )
-    return ChangeReviewResult(review=replace(review, size_stats=stats), html_path=html_path)
+        with track_stage(PipelineStage.DIFF):
+            changes = compute_semantic_diff(official, draft, snippet_fn=snippet_fn)
+        with track_stage(PipelineStage.RELEVANCE):
+            relevance = compute_relevance(official, draft, changes)
+        with track_stage(PipelineStage.REVIEW_ASSEMBLY):
+            review = build_change_review(
+                official,
+                draft,
+                changes,
+                relevance,
+                snippet_provider=provider,
+            )
+        html_path, metadata_size = write_review_artifact(review, output_dir)
+        artifact_size = html_path.stat().st_size
+        stats = replace(
+            review.size_stats,
+            artifact_size=artifact_size,
+            metadata_size=metadata_size,
+        )
+        record_counter_stage_timings()
+        measurement = instrumentation.snapshot()
+        profiler = profiling_module.create_profiler()
+        payload = measurement.to_payload()
+        payload["work_counts"] = work_counts.to_dict()
+        profiler.emit(
+            operation="review",
+            target_name=program_name,
+            duration_ms=instrumentation.elapsed_ms,
+            success=True,
+            payload=payload,
+        )
+        return ChangeReviewResult(
+            review=replace(review, size_stats=stats),
+            html_path=html_path,
+            stage_timings=measurement.stage_timings,
+            counters=measurement.counters,
+            work_counts=work_counts,
+        )

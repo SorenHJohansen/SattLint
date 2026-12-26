@@ -51,9 +51,8 @@ from sattlint.analyzers.sfc._sfc_guard_logic import (
     _normalize_logical_guard,
     _signature_literal_value,
     _tuple_parts,
-    conflict_rep,
-    paths_conflict,
 )
+from sattlint.analyzers.shared.canonical_conflicts import conflict_rep, paths_conflict
 from sattlint.parser_api import parse_source_text
 from sattlint.resolution.paths import CanonicalPath
 from tests.helpers.variable_test_support import hdr as _hdr

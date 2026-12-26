@@ -607,10 +607,13 @@ def test_file_that_grows_after_the_size_check_keeps_its_own_finding(
 
     monkeypatch.setattr(icf_analyzer, "validate_icf_program_entries", _validate)
 
-    def _merge(bp: BasePicture, _graph: ProjectGraph) -> BasePicture:
-        return bp
+    from sattlint.models.project_view import ProjectView  # noqa: PLC0415
 
-    monkeypatch.setattr(icf_analyzer, "merge_project_basepicture", _merge)
+    def _identity(self: ProjectView, base_picture: BasePicture) -> BasePicture:
+        del self
+        return base_picture
+
+    monkeypatch.setattr(ProjectView, "analysis_basepicture", _identity)
 
     def _loader(cfg: ConfigDict, program_name: str) -> tuple[BasePicture, ProjectGraph]:
         del cfg

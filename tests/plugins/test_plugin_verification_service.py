@@ -73,6 +73,7 @@ def _payload(
                     "scope": "per-target",
                     "version": "1.0.0",
                     "settings_namespaces": ["my-plugin"],
+                    "slow": True,
                 }
             ],
             "errors": errors or [],
@@ -85,6 +86,7 @@ def test_parse_verification_output_reads_payload_and_errors() -> None:
     assert result.ok is True
     assert [analyzer.key for analyzer in result.analyzers] == ["owned-one"]
     assert result.analyzers[0].settings_namespaces == ("my-plugin",)
+    assert result.analyzers[0].slow is True
 
     failed = parse_verification_output(_payload(ok=False, analyzers=[{"key": ""}], errors=["broken"]))
     assert failed.ok is False
@@ -109,6 +111,7 @@ def test_parse_verification_output_reads_payload_and_errors() -> None:
     )
     assert odd.ok is True
     assert odd.analyzers[0].settings_namespaces == ()
+    assert odd.analyzers[0].slow is False
     assert [analyzer.key for analyzer in odd.analyzers] == ["x"]
 
     no_list = parse_verification_output(json.dumps({"ok": True, "analyzers": "bad", "errors": []}))
@@ -132,7 +135,9 @@ def test_verify_distribution_in_process_loads_only_the_named_distribution() -> N
     assert result.ok is True
     assert [analyzer.key for analyzer in result.analyzers] == ["owned-one", "owned-two"]
     assert result.analyzers[0].settings_namespaces == ("my-plugin",)
+    assert result.analyzers[0].slow is False
     assert result.analyzers[1].scope == "per-run"
+    assert result.analyzers[1].slow is True
     assert {spec.key for spec in plugin_module.get_registered_plugin_analyzers()} == {"owned-one", "owned-two"}
 
 
@@ -209,6 +214,7 @@ def test_verification_main_usage_and_result(
                     scope="per-target",
                     version="1",
                     settings_namespaces=("my-plugin",),
+                    slow=True,
                 ),
             ),
         ),
@@ -217,6 +223,7 @@ def test_verification_main_usage_and_result(
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert payload["analyzers"][0]["key"] == "owned-one"
+    assert payload["analyzers"][0]["slow"] is True
 
     monkeypatch.setattr(
         verification_module,
@@ -239,6 +246,7 @@ def test_service_install_records_managed_installation(monkeypatch: pytest.Monkey
                 scope="per-target",
                 version="1.0",
                 settings_namespaces=("my-plugin",),
+                slow=True,
             ),
         ),
     )
@@ -278,6 +286,7 @@ def test_service_install_records_managed_installation(monkeypatch: pytest.Monkey
     assert installations[0].distribution_key == "fixture-plugin"
     assert installations[0].source.kind == "package-index"
     assert installations[0].settings_namespaces == ("my-plugin",)
+    assert installations[0].analyzers[0].slow is True
 
     monkeypatch.setattr(
         installer_module,
@@ -612,6 +621,7 @@ def test_service_disable_with_record_persists_metadata_for_unmanaged_plugin() ->
         scope="per-target",
         version="1.0",
         settings_namespaces=("my-plugin",),
+        slow=True,
     )
     record = _record(analyzers=(analyzer,), settings_namespaces=("my-plugin",))
 
@@ -623,6 +633,7 @@ def test_service_disable_with_record_persists_metadata_for_unmanaged_plugin() ->
     (installation,) = stored.installations
     assert installation.distribution_key == "fixture-plugin"
     assert installation.analyzers == (analyzer,)
+    assert installation.analyzers[0].slow is True
     assert installation.settings_namespaces == ("my-plugin",)
     assert installation.source == record.source
 

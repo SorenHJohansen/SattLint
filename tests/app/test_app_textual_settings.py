@@ -299,7 +299,7 @@ def test_textual_capacity_button_consumes_press_when_nothing_can_be_edited(
         app_instance = make_textual_app(project=False)
     else:
         app_instance = make_textual_app()
-        app_instance._ast_refresh_pending = True
+        monkeypatch.setattr(app_instance, "_interaction_locked", lambda: True)
     requested: list[object] = []
     monkeypatch.setattr(
         app_instance,

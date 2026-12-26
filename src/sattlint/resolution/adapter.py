@@ -18,34 +18,37 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from sattlint.parser_api import (
     BasePicture,
+    ConcreteInstanceScopes,
     DataType,
     FrameModule,
+    InstanceBindingResolution,
+    InstanceVariableResolution,
     LeafExpansionIssue,
-    LeafIssueKind,
     LexicalScope,
     MappingSourceKind,
     ModuleTypeDef,
     ModuleTypeInstance,
     OutcomeKind,
+    OutcomeOrigin,
+    OutcomeReason,
     OutcomeStorage,
     ProjectIndex,
     RecordGraph,
     RecordOwner,
     RecordOwnerKind,
+    ResolutionOutcome,
     SattLineProgram,
     ScalarDatatype,
     ScopeGraph,
     ScopeModuleTypeResolution,
     ScopeVariableResolution,
     SingleModule,
+    StorageExpansionScope,
     Variable,
     VarRef,
     VisibleDefinitions,
     expand_leaf_paths,
     split_dotted_name,
-)
-from sattlint.parser_api import (
-    resolve_variable_field_datatype as _parser_resolve_variable_field_datatype,
 )
 
 from ..utils.casefolding import identifier_key, unit_equal, unit_key
@@ -72,6 +75,7 @@ __all__ = [
     "moduletype_label",
     "resolve_module_path",
     "resolve_moduletype_def",
+    "resolve_moduletype_def_strict",
     "resolve_record_field_datatype",
     "resolve_record_type",
     "varname_base",
@@ -157,12 +161,16 @@ class SemanticSession:
         self._scope_graph_by_unit: dict[str, ScopeGraph] = {}
         self._typedef_scope_cache: dict[int, ScopeGraph] = {}
         self._index: ProjectIndex | None = None
+        self._use_index_resolution = False
         self._unit_name: str | None = None
         self._unit_names_by_key: dict[str, str] = {}
         self._program_pictures: dict[str, BasePicture] = {}
-        self._raw_scope_graph: ScopeGraph | None = None
         self._record_graph: RecordGraph | None = None
         self._record_graph_by_unit: dict[str, RecordGraph] = {}
+        self._field_path_cache: dict[
+            tuple[RecordGraph, ScalarDatatype | str, tuple[str, ...], str | None],
+            str,
+        ] = {}
         self._scope_graph: ScopeGraph | None = None
         self._build()
 
@@ -170,78 +178,43 @@ class SemanticSession:
     # Index construction
     # ------------------------------------------------------------------
     def _build(self) -> None:
-        if self._build_from_graph():
+        if self.graph is None:
+            self._build_from_picture()
             return
-        self._build_from_picture()
+        self._build_from_graph(self.graph)
 
-    def _build_from_graph(self) -> bool:
-        graph = self.graph
-        if graph is None or not graph.ast_by_name:
-            return False
-        programs: dict[str, SattLineProgram] = {}
-        name_by_key: dict[str, str] = {}
-        for name in graph.ast_by_name:
-            name_by_key.setdefault(unit_key(name), name)
-        for name, picture in graph.ast_by_name.items():
-            dependency_keys = graph.source_dependencies.get(unit_key(name), ())
-            dependency_names = tuple(
-                sorted(
-                    (name_by_key.get(unit_key(dep), dep) for dep in dependency_keys),
-                    key=unit_key,
-                )
-            )
-            library = getattr(picture, "origin_lib", None) or graph.root_library_name_for_name(name)
-            programs[name] = SattLineProgram(
-                name=name,
-                code=picture,
-                dependencies=dependency_names,
-                library=library,
-            )
-        target_name = self._find_target_name(programs=programs)
+    def _build_from_graph(self, graph: ProjectGraph) -> None:
+        project = graph.project
+        programs = project.programs()
+        if not programs:
+            raise RuntimeError("project graph has no loaded parser programs")
+        accepted_pictures = graph.view.program_pictures()
+        target_name = self._find_target_name(accepted_pictures=accepted_pictures)
         if target_name is None:
-            return False
-        index = self._project_index(programs)
-        if index is None:
-            return False
-        self._index = index
-        self._program_pictures = dict(graph.ast_by_name)
+            raise RuntimeError("project graph does not contain the base picture's program")
+        self._index = project.index
+        self._use_index_resolution = True
+        self._program_pictures = accepted_pictures
         self._unit_name = target_name
-        self._unit_names_by_key = {unit_key(name): name for name in programs}
-        self._record_graph = index.type_graph(target_name)
-        self._scope_graph = index.scope_graph(target_name)
-        self._scope_graph_by_unit[target_name] = self._scope_graph
-        self._record_graph_by_unit[target_name] = self._record_graph
-        return True
+        self._unit_names_by_key = {unit_key(name): name for name in accepted_pictures}
 
-    def _project_index(self, programs: Mapping[str, SattLineProgram]) -> ProjectIndex | None:
-        project = None if self.graph is None else self.graph.parser_project
-        if project is not None:
-            project_programs = project.programs()
-            wanted = {unit_key(name) for name in programs}
-            available = {unit_key(program.name) for program in project_programs.values()}
-            if len(project_programs) == len(programs) and available == wanted:
-                return project.index
-        try:
-            return ProjectIndex(programs)
-        except (ValueError, TypeError, KeyError):
-            return None
-
-    def _find_target_name(self, *, programs: Mapping[str, SattLineProgram]) -> str | None:
+    def _find_target_name(self, *, accepted_pictures: Mapping[str, BasePicture]) -> str | None:
         graph = self.graph
         base_picture = self.base_picture
+        pictures = dict(accepted_pictures)
         if graph is not None:
             try:
                 identity = graph.program_name_for(base_picture)
             except (AttributeError, KeyError, TypeError, ValueError):
                 identity = None
-            if identity in programs:
+            if identity in pictures:
                 return identity
         for candidate in (base_picture.program_name, base_picture.name, base_picture.header.name):
             if not candidate:
                 continue
-            if candidate in programs:
+            if candidate in pictures:
                 return candidate
-            for name in programs:
+            for name in pictures:
                 if unit_key(name) == unit_key(candidate):
                     return name
         root_file = base_picture.origin_file
@@ -249,7 +222,7 @@ class SemanticSession:
         if graph is not None and (root_file or root_lib):
             matches = [
                 name
-                for name, picture in graph.ast_by_name.items()
+                for name, picture in pictures.items()
                 if (root_file is None or _is_local_origin(picture.origin_file, picture.origin_lib, root_file, root_lib))
                 and (root_lib is None or unit_equal(picture.origin_lib or root_lib, root_lib))
             ]
@@ -257,14 +230,13 @@ class SemanticSession:
                 return matches[0]
         return None
 
-    def _build_from_picture(self) -> None:  # noqa: PLR0915
+    def _build_from_picture(self) -> None:
         picture = self.base_picture
         root_file = picture.origin_file
         root_lib = picture.origin_lib
         root_origin_unknown = root_file is None and root_lib is None
         local_datatypes: list[DataType] = []
         dependency_datatypes: list[DataType] = []
-        datatype_keys: set[tuple[str, str, str]] = set()
 
         def _append_datatype(datatype: DataType) -> None:
             if root_origin_unknown:
@@ -275,28 +247,9 @@ class SemanticSession:
             target.append(datatype)
 
         for datatype in picture.datatype_defs or []:
-            datatype_keys.add(
-                (
-                    identifier_key(datatype.name),
-                    identifier_key(datatype.origin_file or ""),
-                    identifier_key(datatype.origin_lib or ""),
-                )
-            )
             _append_datatype(datatype)
-        if self.graph is not None:
-            for datatype in self.graph.datatype_defs.values():
-                key = (
-                    identifier_key(datatype.name),
-                    identifier_key(datatype.origin_file or ""),
-                    identifier_key(datatype.origin_lib or ""),
-                )
-                if key in datatype_keys:
-                    continue
-                datatype_keys.add(key)
-                _append_datatype(datatype)
         local_moduletypes: list[ModuleTypeDef] = []
         dependency_moduletypes: list[ModuleTypeDef] = []
-        moduletype_keys: set[tuple[str, str, str]] = set()
 
         def _append_moduletype(moduletype: ModuleTypeDef) -> None:
             if root_origin_unknown:
@@ -307,25 +260,7 @@ class SemanticSession:
             target.append(moduletype)
 
         for moduletype in picture.moduletype_defs or []:
-            moduletype_keys.add(
-                (
-                    identifier_key(moduletype.name),
-                    identifier_key(moduletype.origin_file or ""),
-                    identifier_key(moduletype.origin_lib or ""),
-                )
-            )
             _append_moduletype(moduletype)
-        if self.graph is not None:
-            for moduletype in self.graph.moduletype_defs.values():
-                key = (
-                    identifier_key(moduletype.name),
-                    identifier_key(moduletype.origin_file or ""),
-                    identifier_key(moduletype.origin_lib or ""),
-                )
-                if key in moduletype_keys:
-                    continue
-                moduletype_keys.add(key)
-                _append_moduletype(moduletype)
         local_picture = replace(
             picture,
             datatype_defs=local_datatypes,
@@ -369,14 +304,36 @@ class SemanticSession:
     @property
     def record_graph(self) -> RecordGraph:
         if self._record_graph is None:
+            self._load_record_graph()
+        if self._record_graph is None:
             raise RuntimeError("semantic session has no record graph")
         return self._record_graph
+
+    def _load_record_graph(self) -> None:
+        index = self._index
+        unit_name = self._unit_name
+        if index is None or unit_name is None:
+            return
+        graph = index.type_graph(unit_name)
+        self._record_graph = graph
+        self._record_graph_by_unit.setdefault(unit_name, graph)
 
     @property
     def scope_graph(self) -> ScopeGraph:
         if self._scope_graph is None:
+            self._load_scope_graph()
+        if self._scope_graph is None:
             raise RuntimeError("semantic session has no scope graph")
         return self._scope_graph
+
+    def _load_scope_graph(self) -> None:
+        index = self._index
+        unit_name = self._unit_name
+        if index is None or unit_name is None:
+            return
+        graph = index.scope_graph(unit_name)
+        self._scope_graph = graph
+        self._scope_graph_by_unit.setdefault(unit_name, graph)
 
     @property
     def index(self) -> ProjectIndex | None:
@@ -392,6 +349,50 @@ class SemanticSession:
     def root_backend_path(self) -> tuple[str, ...]:
         return self.scope_graph.root.module_path
 
+    def instance_scopes(
+        self,
+        *,
+        scope: StorageExpansionScope | None = None,
+    ) -> ConcreteInstanceScopes:
+        """Return the parser's cached concrete instance scopes for this unit.
+
+        A ``scope`` selects one parser-owned targeted expansion; the parser
+        caches each scoped view for the index lifetime.
+        """
+        if self._index is None:
+            raise RuntimeError("instance scopes require a parser project index")
+        return self._index.instance_scopes(self.unit_name, scope=scope)
+
+    def resolve_instance_variable(
+        self,
+        instance_path: Sequence[str],
+        source: object,
+    ) -> InstanceVariableResolution:
+        """Resolve one variable reference through the parser's concrete scopes."""
+        return self.instance_scopes().resolve_variable(instance_path, source)
+
+    def resolve_instance_global(
+        self,
+        instance_path: Sequence[str],
+        source: object,
+    ) -> InstanceVariableResolution:
+        """Resolve one global source through the parser's concrete scopes."""
+        return self.instance_scopes().resolve_global(instance_path, source)
+
+    def resolve_instance_mapping(
+        self,
+        instance_path: Sequence[str],
+        formal: object,
+        *,
+        occurrence_index: int | None = None,
+    ) -> InstanceBindingResolution:
+        """Resolve one formal mapping through the parser's concrete scopes."""
+        return self.instance_scopes().resolve_mapping(
+            instance_path,
+            formal,
+            occurrence_index=occurrence_index,
+        )
+
     def record_graph_for(self, moduletype: ModuleTypeDef | None = None) -> RecordGraph:
         if moduletype is not None:
             unit = self._unit_for_definition(moduletype.origin_file, moduletype.origin_lib)
@@ -403,13 +404,9 @@ class SemanticSession:
         cached = self._record_graph_by_unit.get(unit_name)
         if cached is not None:
             return cached
-        if self._index is not None:
-            try:
-                graph = self._index.type_graph(unit_name)
-            except KeyError:
-                graph = self.record_graph
-        else:
-            graph = self.record_graph
+        if self._index is None:
+            raise RuntimeError("semantic session has no parser project index")
+        graph = self._index.type_graph(unit_name)
         self._record_graph_by_unit[unit_name] = graph
         return graph
 
@@ -423,19 +420,16 @@ class SemanticSession:
             if self._scope_has_moduletype(scope_graph, moduletype.name):
                 self._typedef_scope_cache[id(moduletype)] = scope_graph
                 return scope_graph
-        local_defs: list[ModuleTypeDef] = [moduletype]
-        dependency_defs: list[ModuleTypeDef] = [
-            definition for definition in (self.base_picture.moduletype_defs or []) if definition is not moduletype
-        ]
-        synthetic = replace(self.base_picture, moduletype_defs=local_defs)
-        scope_graph = ScopeGraph.from_basepicture(
-            synthetic,
-            record_graph=self.record_graph_for(moduletype),
-            visible_definitions=VisibleDefinitions(moduletypes=dependency_defs),
-            owner=self.base_picture.program_name or self.base_picture.header.name,
-        )
-        self._typedef_scope_cache[id(moduletype)] = scope_graph
-        return scope_graph
+        elif self.graph is None and self._index is not None:
+            # An AST-only session carries merged dependency definitions in its
+            # single parser unit, so the base unit's index scope graph owns them.
+            scope_graph = self._index.scope_graph(self.unit_name)
+            if self._scope_has_moduletype(scope_graph, moduletype.name):
+                self._typedef_scope_cache[id(moduletype)] = scope_graph
+                return scope_graph
+        if unit is None:
+            raise RuntimeError(f"module type {moduletype.name!r} has no owning loaded unit")
+        raise RuntimeError(f"module type {moduletype.name!r} has no parser scope in unit {unit!r}")
 
     @staticmethod
     def _scope_has_moduletype(scope_graph: ScopeGraph, name: str) -> bool:
@@ -449,13 +443,9 @@ class SemanticSession:
         cached = self._scope_graph_by_unit.get(unit_name)
         if cached is not None:
             return cached
-        if self._index is not None:
-            try:
-                graph = self._index.scope_graph(unit_name)
-            except KeyError:
-                graph = self.scope_graph
-        else:
-            graph = self.scope_graph
+        if self._index is None:
+            raise RuntimeError("semantic session has no parser project index")
+        graph = self._index.scope_graph(unit_name)
         self._scope_graph_by_unit[unit_name] = graph
         return graph
 
@@ -492,11 +482,77 @@ class SemanticSession:
         unit = self._unit_for_definition(current_file, current_library)
         if unit is None:
             unit = self.unit_name
+        if self._use_index_resolution:
+            # ``_use_index_resolution`` is only set together with the parser index.
+            index = cast(ProjectIndex, self._index)
+            return self._resolve_moduletype_from_index(index, unit, name, current_library=current_library)
         return self._scope_graph_for_unit(unit).resolve_moduletype(name)
 
-    def scope_for_moduletype(self, moduletype: ModuleTypeDef) -> LexicalScope | None:
+    def _resolve_moduletype_from_index(
+        self,
+        index: ProjectIndex,
+        unit: str,
+        name: str,
+        *,
+        current_library: str | None,
+    ) -> ScopeModuleTypeResolution:
+        view = index.target_view(unit)
+        lookup = view.lookup_moduletype_origin(name)
+        if lookup is None or lookup.moduletype is None:
+            outcome = ResolutionOutcome(
+                kind=OutcomeKind.UNRESOLVED,
+                reason=OutcomeReason.UNKNOWN_MODULE_TYPE,
+                target=name,
+                owner=unit,
+                unit=unit,
+                library=current_library,
+                path=(name,),
+                scope="target_view",
+                detail=f"unknown module type {name!r}",
+            )
+            return ScopeModuleTypeResolution(outcome=outcome, moduletype=None, source=None)
+        definition = lookup.moduletype
+        owner = lookup.owner
+        library = lookup.library if lookup.library is not None else current_library
+        local = owner == view.unit
+        if local:
+            outcome = ResolutionOutcome(
+                kind=OutcomeKind.RESOLVED,
+                target=definition.name,
+                owner=owner,
+                unit=owner,
+                library=library,
+                path=(definition.name,),
+                span=definition.declaration_span,
+                detail="local",
+            )
+            return ScopeModuleTypeResolution(outcome=outcome, moduletype=definition, source="local")
+        origin = OutcomeOrigin(
+            owner=owner,
+            library=library,
+            unit=owner,
+            target=definition.name,
+            path=(definition.name,),
+            span=definition.declaration_span,
+        )
+        outcome = ResolutionOutcome(
+            kind=OutcomeKind.INHERITED,
+            target=definition.name,
+            owner=owner,
+            unit=owner,
+            library=library,
+            inherited_from=origin,
+            path=(definition.name,),
+            span=definition.declaration_span,
+            detail=lookup.source or "target_view",
+            provenance=(origin,),
+        )
+        return ScopeModuleTypeResolution(outcome=outcome, moduletype=definition, source=lookup.source)
+
+    def scope_for_moduletype(self, moduletype: ModuleTypeDef) -> LexicalScope:
         scope_graph = self.scope_graph_for(moduletype)
-        return scope_graph.scope_at((moduletype.name,)).scope
+        # ``scope_graph_for`` guarantees this module-type scope exists.
+        return cast(LexicalScope, scope_graph.scope_at((moduletype.name,)).scope)
 
     # ------------------------------------------------------------------
     # Path translation and display registration
@@ -541,6 +597,40 @@ class SemanticSession:
         backend = self.logical_to_backend(module_path)
         return self.scope_graph.scope_at(backend).scope
 
+    def _loaded_scope_graphs(self) -> tuple[ScopeGraph, ...]:
+        graphs: list[ScopeGraph] = []
+        seen: set[int] = set()
+        candidates = (
+            self._scope_graph,
+            *self._scope_graph_by_unit.values(),
+            *self._typedef_scope_cache.values(),
+        )
+        for graph in candidates:
+            if graph is None or id(graph) in seen:
+                continue
+            seen.add(id(graph))
+            graphs.append(graph)
+        return tuple(graphs)
+
+    def child_scope_of(
+        self,
+        parent_scopes: Iterable[LexicalScope | None],
+        child_name: str,
+    ) -> LexicalScope | None:
+        """Return one child scope from the same graph as one of *parent_scopes*."""
+        for parent_scope in parent_scopes:
+            if parent_scope is None:
+                continue
+            parent_path = tuple(parent_scope.module_path)
+            child_path = (*parent_path, child_name)
+            for graph in self._loaded_scope_graphs():
+                if graph.scope_at(parent_path).scope is not parent_scope:
+                    continue
+                child = graph.scope_at(child_path).scope
+                if child is not None:
+                    return child
+        return None
+
     def scope_at_backend(
         self,
         backend_path: Sequence[str],
@@ -551,7 +641,7 @@ class SemanticSession:
         for scope in fallback_scopes:
             if scope is not None and scope.module_path == path:
                 return scope
-        for graph in self._scope_graph_by_unit.values():
+        for graph in self._loaded_scope_graphs():
             found = graph.scope_at(path).scope
             if found is not None:
                 return found
@@ -561,13 +651,7 @@ class SemanticSession:
                 found = graph.scope_at(path).scope
                 if found is not None:
                     return found
-        if self._raw_scope_graph is None:
-            self._raw_scope_graph = ScopeGraph.from_basepicture(
-                self.base_picture,
-                record_graph=RecordGraph.from_basepicture(self.base_picture),
-                owner=self.base_picture.program_name or self.base_picture.header.name,
-            )
-        return self._raw_scope_graph.scope_at(path).scope
+        return None
 
     def logical_path_for_storage(
         self,
@@ -621,8 +705,8 @@ class ScopeContext:
     def __init__(
         self,
         *,
-        session: SemanticSession | None = None,
-        primary: LexicalScope | None = None,
+        session: SemanticSession,
+        primary: LexicalScope,
         fallback: LexicalScope | None = None,
         module_path: Sequence[str],
         display_module_path: Sequence[str],
@@ -631,8 +715,6 @@ class ScopeContext:
         parent_context: ScopeContext | None = None,
         moduleparameter_keys: frozenset[str] | None = None,
         submodule_mapped_source_keys: set[tuple[str, ...]] | None = None,
-        env: dict[str, Variable] | None = None,
-        param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
         mapping_overrides: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
         owns_lexical_scopes: bool = True,
     ) -> None:
@@ -644,6 +726,7 @@ class ScopeContext:
         self.display_module_path = list(display_module_path)
         self.module_path_tuple = tuple(self.module_path)
         self.display_module_path_tuple = tuple(self.display_module_path)
+        self._folded_module_path: tuple[str, ...] | None = None
         self.current_library = current_library
         self.current_file = current_file
         self.parent_context = parent_context
@@ -651,32 +734,28 @@ class ScopeContext:
             set() if submodule_mapped_source_keys is None else submodule_mapped_source_keys
         )
         self._resolve_cache: dict[str, tuple[Variable | None, str, list[str], list[str]]] = {}
+        self._field_path_cache: dict[
+            tuple[object, ScalarDatatype | str, tuple[str, ...], str | None],
+            str,
+        ] = {}
         self.nearest_declaration_cache: dict[str, tuple[Variable, list[str], list[str]] | None] = {}
         self._mapping_overrides: dict[str, tuple[Variable, str, list[str], list[str]]] = (
             {} if mapping_overrides is None else dict(mapping_overrides)
         )
-        self._legacy = primary is None
         self._moduleparameter_keys: frozenset[str]
-        if self._legacy:
-            self._moduleparameter_keys = frozenset(moduleparameter_keys or ())
-            self._env = {} if env is None else env
-            self._param_mappings = {} if param_mappings is None else param_mappings
+        if moduleparameter_keys is not None:
+            self._moduleparameter_keys = frozenset(moduleparameter_keys)
+        elif primary.parameter_names:
+            self._moduleparameter_keys = primary.parameter_names
+        elif fallback is not None:
+            self._moduleparameter_keys = fallback.parameter_names
         else:
-            if session is None:
-                raise RuntimeError("parser-backed scope requires a semantic session")
-            if moduleparameter_keys is not None:
-                self._moduleparameter_keys = frozenset(moduleparameter_keys)
-            elif primary is not None and primary.parameter_names:
-                self._moduleparameter_keys = frozenset(primary.parameter_names)
-            elif fallback is not None:
-                self._moduleparameter_keys = frozenset(fallback.parameter_names)
-            else:
-                self._moduleparameter_keys = frozenset()
-            self._env = self._build_env()
-            self._param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = (
-                dict(self._mapping_overrides) if self._mapping_overrides else None
-            )
-            session.register_context(module_path, display_module_path)
+            self._moduleparameter_keys = frozenset()
+        self._env = self._build_env()
+        self._param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = (
+            dict(self._mapping_overrides) if self._mapping_overrides else None
+        )
+        session.register_context(module_path, display_module_path)
 
     # ------------------------------------------------------------------
     # Properties
@@ -686,14 +765,18 @@ class ScopeContext:
         return self._env
 
     @property
+    def folded_module_path(self) -> tuple[str, ...]:
+        """Identifier keys of this scope's module path, computed once."""
+        folded = self._folded_module_path
+        if folded is None:
+            folded = tuple(identifier_key(segment) for segment in self.module_path)
+            self._folded_module_path = folded
+        return folded
+
+    @property
     def param_mappings(self) -> dict[str, tuple[Variable, str, list[str], list[str]]]:
-        if self._legacy:
-            mappings = self._param_mappings
-            return {} if mappings is None else mappings
         mappings = self._param_mappings
         if mappings is None:
-            if self._primary is None:
-                raise RuntimeError("scope context has no lexical scope")
             mappings = self._build_param_mappings()
             self._param_mappings = mappings
         return mappings
@@ -720,13 +803,12 @@ class ScopeContext:
         if not self._owns_lexical_scopes:
             return None
         primary = self._primary
-        if primary is not None and primary.module_path == backend_path:
+        if primary.module_path == backend_path:
             return list(self.module_path)
         fallback = self._fallback
         if (
             fallback is not None
             and fallback.module_path == backend_path
-            and primary is not None
             and primary.kind.value == "module_type_instance"
             and fallback.kind.value == "module_type"
         ):
@@ -747,17 +829,10 @@ class ScopeContext:
             ancestor = ancestor.parent_context
         return None
 
-    def _some_scope(self) -> LexicalScope | None:
-        return self._primary if self._primary is not None else self._fallback
-
     def _record_graph(self) -> RecordGraph:
-        if self.session is None:
-            raise RuntimeError("scope context has no semantic session")
         return self.session.record_graph
 
     def _source_variable(self, storage: OutcomeStorage, lexical: LexicalScope | None) -> Variable | None:
-        if self.session is None:
-            return None
         root_name = storage.segments[0] if storage.segments else ""
         if not root_name:
             return None
@@ -785,18 +860,28 @@ class ScopeContext:
             offset = tuple(storage.field_offset)
         if not offset:
             return ""
-        if self.session is not None:
-            library = (storage.library if storage is not None else None) or self.current_library
-            resolution = self.session.record_graph.lookup_field_path(
-                source_var.datatype,
-                offset,
-                library=library,
-            )
-            if resolution.resolved and resolution.fields:
-                return ".".join(field.name for field in resolution.fields)
-        return ".".join(offset)
+        library = (storage.library if storage is not None else None) or self.current_library
+        record_graph = self.session.record_graph
+        cache = getattr(self.session, "_field_path_cache", None)
+        if cache is None:
+            cache = self._field_path_cache
+        cache_key = (record_graph, source_var.datatype, offset, library)
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+        resolution = record_graph.lookup_field_path(
+            source_var.datatype,
+            offset,
+            library=library,
+        )
+        if resolution.resolved and resolution.fields:
+            field_path = ".".join(field.name for field in resolution.fields)
+        else:
+            field_path = ".".join(offset)
+        cache[cache_key] = field_path
+        return field_path
 
-    def _legacy_from_resolution(
+    def _resolution_result(
         self,
         resolution: ScopeVariableResolution,
         lexical: LexicalScope,
@@ -806,12 +891,8 @@ class ScopeContext:
             source_var = self._source_variable(storage, lexical)
             if source_var is not None:
                 field_prefix = self._field_path_text(source_var, resolution.field_offset, storage)
-                if self.session is not None:
-                    logical = self.session.logical_path_for_storage(storage, current_context=self)
-                    display = self.session.display_for_logical(logical, current_context=self)
-                else:
-                    logical = list(self.module_path)
-                    display = list(self.display_module_path)
+                logical = self.session.logical_path_for_storage(storage, current_context=self)
+                display = self.session.display_for_logical(logical, current_context=self)
                 return source_var, field_prefix, logical, display
         if (
             storage is None
@@ -833,7 +914,7 @@ class ScopeContext:
             if base_result is not resolution and (
                 base_result.resolved or base_result.alias_chain or base_result.outcome.source_storage is not None
             ):
-                base_var, base_field, base_logical, base_display = self._legacy_from_resolution(base_result, lexical)
+                base_var, base_field, base_logical, base_display = self._resolution_result(base_result, lexical)
                 if base_var is not None:
                     tail_field = ".".join(reference_path[1:])
                     field = ".".join(part for part in (base_field, tail_field) if part)
@@ -847,24 +928,18 @@ class ScopeContext:
             if lookup is not None and lookup.resolved and lookup.scope is not None:
                 declaring_path = lookup.scope.module_path
                 mapped = self.logical_path_for_backend(declaring_path)
-                if mapped is None and self.session is not None:
+                if mapped is None:
                     mapped = list(self.session.backend_to_logical(declaring_path))
-                if mapped is not None and mapped != logical:
+                if mapped != logical:
                     logical = mapped
-                    if self.session is not None:
-                        display = self.session.display_for_logical(logical, current_context=self)
+                    display = self.session.display_for_logical(logical, current_context=self)
             return declaration.declaration, field, logical, display
         ref_text = resolution.outcome.target or ""
         _base, field = split_dotted_name(ref_text)
         return None, ".".join(field), list(self.module_path), list(self.display_module_path)
 
-    def _resolution_variable(
-        self,
-        value: object,
-    ) -> tuple[ScopeVariableResolution, LexicalScope] | None:
+    def _resolution_variable(self, value: object) -> tuple[ScopeVariableResolution, LexicalScope]:
         primary = self._primary
-        if primary is None:
-            return None
         record_graph = self._record_graph()
         result = primary.resolve_variable(value, record_graph=record_graph)
         root_name = ""
@@ -885,6 +960,7 @@ class ScopeContext:
                 fallback_result.resolved
                 or fallback_result.alias_chain
                 or fallback_result.outcome.source_storage is not None
+                or fallback_result.declaration is not None
             ):
                 return fallback_result, fallback
         return result, primary
@@ -892,8 +968,6 @@ class ScopeContext:
     def _build_param_mappings(self) -> dict[str, tuple[Variable, str, list[str], list[str]]]:
         mappings: dict[str, tuple[Variable, str, list[str], list[str]]] = {}
         primary = self._primary
-        if primary is None or self.session is None:
-            return mappings
         record_graph = self._record_graph()
         for mapping in primary.mappings:
             if not mapping.selected:
@@ -917,8 +991,6 @@ class ScopeContext:
     # Analyzer-facing lookup API
     # ------------------------------------------------------------------
     def resolve_variable(self, var_ref: str) -> tuple[Variable | None, str, list[str], list[str]]:
-        if self._legacy:
-            return self._legacy_resolve_variable(var_ref)
         cache_key = identifier_key(var_ref)
         cached = self._resolve_cache.get(cache_key)
         if cached is not None:
@@ -935,26 +1007,13 @@ class ScopeContext:
                 result = (source_var, field, list(decl_path), list(display_path))
                 self._resolve_cache[cache_key] = result
                 return result
-        resolved = self._resolution_variable(var_ref)
-        if resolved is None:
-            result = (
-                None,
-                ".".join(split_dotted_name(var_ref)[1]),
-                list(self.module_path),
-                list(self.display_module_path),
-            )
-        else:
-            resolution, lexical = resolved
-            result = self._legacy_from_resolution(resolution, lexical)
+        resolution, lexical = self._resolution_variable(var_ref)
+        result = self._resolution_result(resolution, lexical)
         self._resolve_cache[cache_key] = result
         return result
 
     def resolve_global_name(self, base_name: str) -> tuple[Variable | None, list[str], list[str]]:
-        if self._legacy:
-            return self._legacy_resolve_global_name(base_name)
         if not base_name:
-            return None, list(self.module_path), list(self.display_module_path)
-        if self.session is None:
             return None, list(self.module_path), list(self.display_module_path)
         record_graph = self._record_graph()
         candidates = [scope for scope in (self._primary, self._fallback) if scope is not None]
@@ -983,14 +1042,6 @@ class ScopeContext:
     def nearest_declaration(self, base_name: str) -> tuple[Variable, list[str], list[str]] | None:
         cache_key = identifier_key(base_name)
         cache = self.nearest_declaration_cache
-        if self._legacy:
-            if cache_key in cache:
-                return cache[cache_key]
-            result = self._legacy_nearest_declaration(base_name)
-            cache[cache_key] = result
-            return result
-        if self.session is None:
-            return None
         if cache_key in cache:
             return cache[cache_key]
         for lexical in (self._primary, self._fallback):
@@ -1009,19 +1060,6 @@ class ScopeContext:
         return None
 
     def with_path(self, module_path: Sequence[str], display_module_path: Sequence[str]) -> ScopeContext:
-        if self._legacy:
-            context = ScopeContext(
-                env=self._env,
-                param_mappings=self._param_mappings,
-                module_path=module_path,
-                display_module_path=display_module_path,
-                moduleparameter_keys=self._moduleparameter_keys,
-                current_library=self.current_library,
-                current_file=self.current_file,
-                parent_context=self,
-            )
-            context.submodule_mapped_source_keys = self.submodule_mapped_source_keys
-            return context
         context = ScopeContext(
             session=self.session,
             primary=self._primary,
@@ -1037,104 +1075,13 @@ class ScopeContext:
         context.submodule_mapped_source_keys = self.submodule_mapped_source_keys
         return context
 
-    # ------------------------------------------------------------------
-    # Hand-built analyzer fixtures (no parser picture behind them)
-    # ------------------------------------------------------------------
-    def _legacy_resolve_variable(self, var_ref: str) -> tuple[Variable | None, str, list[str], list[str]]:
-        cache_key = identifier_key(var_ref)
-        cached = self._resolve_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        parts = tuple(segment for segment in var_ref.split(".") if segment)
-        base = identifier_key(parts[0]) if parts else ""
-        field_path = ".".join(parts[1:])
-        param_mappings = self._param_mappings
-        if param_mappings is not None and base in param_mappings:
-            source_var, prefix, decl_path, display_path = param_mappings[base]
-            if prefix and field_path:
-                full_field_path = f"{prefix}.{field_path}"
-            elif prefix:
-                full_field_path = prefix
-            else:
-                full_field_path = field_path
-            result = (source_var, full_field_path, list(decl_path), list(display_path))
-            self._resolve_cache[cache_key] = result
-            return result
-        variable = self._env.get(base)
-        if variable is not None:
-            result = (variable, field_path, list(self.module_path), list(self.display_module_path))
-            self._resolve_cache[cache_key] = result
-            return result
-        if len(parts) > 1:
-            ancestor = self
-            while ancestor is not None:
-                if len(parts) > len(ancestor.module_path) and all(
-                    identifier_key(segment) == identifier_key(reference)
-                    for reference, segment in zip(parts, ancestor.module_path, strict=False)
-                ):
-                    scoped_ref = ".".join(parts[len(ancestor.module_path) :])
-                    if identifier_key(scoped_ref) != cache_key:
-                        result = (
-                            ancestor._legacy_resolve_variable(scoped_ref)
-                            if ancestor._legacy
-                            else ancestor.resolve_variable(scoped_ref)
-                        )
-                        if result[0] is not None:
-                            self._resolve_cache[cache_key] = result
-                            return result
-                ancestor = ancestor.parent_context
-        if self.parent_context is not None:
-            parent = self.parent_context
-            result = parent._legacy_resolve_variable(var_ref) if parent._legacy else parent.resolve_variable(var_ref)
-            self._resolve_cache[cache_key] = result
-            return result
-        result = (None, field_path, list(self.module_path), list(self.display_module_path))
-        self._resolve_cache[cache_key] = result
-        return result
-
-    def _legacy_resolve_global_name(self, base_name: str) -> tuple[Variable | None, list[str], list[str]]:
-        if not base_name:
-            return None, list(self.module_path), list(self.display_module_path)
-        variable = self._env.get(identifier_key(base_name))
-        if variable is not None:
-            return variable, list(self.module_path), list(self.display_module_path)
-        if self.parent_context is not None:
-            return self.parent_context._legacy_resolve_global_name(base_name)
-        return None, list(self.module_path), list(self.display_module_path)
-
-    def _legacy_nearest_declaration(self, base_name: str) -> tuple[Variable, list[str], list[str]] | None:
-        key = identifier_key(base_name)
-        current: ScopeContext | None = self
-        while current is not None:
-            variable = current._env.get(key)
-            if variable is not None:
-                return variable, list(current.module_path), list(current.display_module_path)
-            current = current.parent_context
-        return None
-
 
 def find_nearest_declaration(
-    context: object,
+    context: ScopeContext,
     base_name: str,
 ) -> tuple[Variable, list[str], list[str]] | None:
     """Return the nearest declaration a reference names, ignoring aliases."""
-    if isinstance(context, ScopeContext):
-        return context.nearest_declaration(base_name)
-    key = identifier_key(base_name)
-    current: object | None = context
-    while current is not None:
-        env = getattr(current, "env", None)
-        if isinstance(env, Mapping):
-            env_mapping = cast(Mapping[object, object], env)
-            variable = env_mapping.get(key)
-            if isinstance(variable, Variable):
-                raw_module_path = getattr(current, "module_path", ())
-                raw_display_path = getattr(current, "display_module_path", raw_module_path)
-                module_path = [str(segment) for segment in cast(Iterable[object], raw_module_path)]
-                display_path = [str(segment) for segment in cast(Iterable[object], raw_display_path)]
-                return variable, module_path, display_path
-        current = getattr(current, "parent_context", None)
-    return None
+    return context.nearest_declaration(base_name)
 
 
 def build_frame_scope(
@@ -1145,19 +1092,13 @@ def build_frame_scope(
 ) -> ScopeContext:
     """Return the parser frame scope with the analyzer parent link retained."""
     session = parent_context.session
-    lexical = session.scope_at_logical(module_path) if session is not None else None
+    lexical = session.scope_at_logical(module_path)
     if lexical is None or lexical.kind.value != "frame":
-        return ScopeContext(
-            session=session,
-            primary=lexical,
-            module_path=module_path,
-            display_module_path=display_module_path,
-            current_library=parent_context.current_library,
-            current_file=parent_context.current_file,
-            parent_context=parent_context,
-            env={},
-            param_mappings={},
-        )
+        child = session.child_scope_of((parent_context._primary, parent_context._fallback), frame.header.name)
+        if child is not None and child.kind.value == "frame":
+            lexical = child
+    if lexical is None or lexical.kind.value != "frame":
+        raise RuntimeError(f"parser scope missing for frame module {frame.header.name!r} at {'.'.join(module_path)}")
     return ScopeContext(
         session=session,
         primary=lexical,
@@ -1207,11 +1148,11 @@ class ContextBuilder:
         current_library: str | None,
         current_file: str | None,
         parent_context: ScopeContext | None = None,
-        env: dict[str, Variable] | None = None,
-        param_mappings: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
         mapping_overrides: dict[str, tuple[Variable, str, list[str], list[str]]] | None = None,
         session: SemanticSession | None = None,
     ) -> ScopeContext:
+        if primary is None:
+            raise RuntimeError(f"parser scope missing for module path {'.'.join(module_path)}")
         return ScopeContext(
             session=self.session if session is None else session,
             primary=primary,
@@ -1221,8 +1162,6 @@ class ContextBuilder:
             current_library=current_library,
             current_file=current_file,
             parent_context=parent_context,
-            env=env,
-            param_mappings=param_mappings,
             mapping_overrides=mapping_overrides,
         )
 
@@ -1258,46 +1197,30 @@ class ContextBuilder:
         self._context_cache[key] = context
         return context
 
-    def _synthetic_scope(
+    @staticmethod
+    def _parent_scopes(parent_context: ScopeContext | None) -> tuple[LexicalScope | None, ...]:
+        if parent_context is None:
+            return ()
+        return (parent_context._primary, parent_context._fallback)
+
+    def _find_child_scope(
         self,
-        *,
-        module_path: Sequence[str],
-        submodules: Sequence[object],
-        moduletype_defs: Sequence[ModuleTypeDef],
-        parent_context: ScopeContext | None = None,
-    ) -> tuple[LexicalScope | None, LexicalScope | None]:
-        root_variables = (
-            list(parent_context.env.values()) if parent_context is not None else list(self.bp.localvariables or [])
-        )
-        # Preserve declaration order and identity from the source declarations.
-        seen: set[int] = set()
-        unique_locals: list[Variable] = []
-        for variable in root_variables:
-            if id(variable) not in seen:
-                seen.add(id(variable))
-                unique_locals.append(variable)
-        picture = BasePicture(
-            header=self.bp.header,
-            name=self.bp.name,
-            program_name=self.bp.program_name,
-            origin_file=self.bp.origin_file,
-            origin_lib=self.bp.origin_lib,
-            datatype_defs=list(self.bp.datatype_defs or []),
-            moduletype_defs=[*list(self.bp.moduletype_defs or []), *moduletype_defs],
-            localvariables=unique_locals,
-            submodules=list(submodules),  # pyright: ignore[reportArgumentType]
-        )
-        synthetic_session = SemanticSession(picture)
-        target = list(module_path)
-        lexical = synthetic_session.scope_at_logical(target)
-        if lexical is None:
-            target = [self.bp.header.name, *list(module_path)[1:]]
-            lexical = synthetic_session.scope_at_logical(target)
-        fallback = None
-        if moduletype_defs:
-            definition = moduletype_defs[-1]
-            fallback = synthetic_session.scope_for_moduletype(definition)
-        return lexical, fallback
+        parent_context: ScopeContext | None,
+        parent_scopes: Sequence[LexicalScope | None],
+        child_name: str,
+        expected_kind: str,
+    ) -> tuple[LexicalScope | None, SemanticSession]:
+        if parent_context is None:
+            return None, self.session
+        sessions: list[SemanticSession] = [self.session]
+        parent_session = parent_context.session
+        if parent_session is not self.session:
+            sessions.insert(0, parent_session)
+        for session in sessions:
+            child = session.child_scope_of(parent_scopes, child_name)
+            if child is not None and child.kind.value == expected_kind:
+                return child, session
+        return None, self.session
 
     def build_for_single(
         self,
@@ -1308,15 +1231,23 @@ class ContextBuilder:
     ) -> ScopeContext:
         session = self.session
         primary = session.scope_at_logical(module_path)
+        fallback = None
         if primary is None or primary.kind.value != "single_module":
-            primary, session = self._adopt_synthetic_scope(
-                module_path=module_path,
-                submodules=[mod],
-                moduletype_defs=[],
-                parent_context=parent_context,
+            relative, relative_session = self._find_child_scope(
+                parent_context,
+                self._parent_scopes(parent_context),
+                mod.header.name,
+                "single_module",
             )
+            if relative is not None:
+                primary = relative
+                session = relative_session
+                fallback = parent_context._fallback
+        if primary is None or primary.kind.value != "single_module":
+            raise RuntimeError(f"parser scope missing for single module {mod.header.name!r} at {'.'.join(module_path)}")
         return self._wrap(
             primary=primary,
+            fallback=fallback,
             module_path=module_path,
             display_module_path=display_module_path,
             current_library=parent_context.current_library,
@@ -1334,15 +1265,25 @@ class ContextBuilder:
     ) -> ScopeContext:
         session = self.session
         primary = session.scope_at_logical(module_path)
+        fallback = None
         if primary is None or primary.kind.value != "frame":
-            primary, session = self._adopt_synthetic_scope(
-                module_path=module_path,
-                submodules=[frame],
-                moduletype_defs=[],
-                parent_context=parent_context,
+            relative, relative_session = self._find_child_scope(
+                parent_context,
+                self._parent_scopes(parent_context),
+                frame.header.name,
+                "frame",
+            )
+            if relative is not None:
+                primary = relative
+                session = relative_session
+                fallback = parent_context._fallback
+        if primary is None or primary.kind.value != "frame":
+            raise RuntimeError(
+                f"parser scope missing for frame module {frame.header.name!r} at {'.'.join(module_path)}"
             )
         return self._wrap(
             primary=primary,
+            fallback=fallback,
             module_path=module_path,
             display_module_path=display_module_path,
             current_library=parent_context.current_library,
@@ -1351,54 +1292,25 @@ class ContextBuilder:
             session=session,
         )
 
-    def _adopt_synthetic_scope(
-        self,
-        *,
-        module_path: Sequence[str],
-        submodules: Sequence[object],
-        moduletype_defs: Sequence[ModuleTypeDef],
-        parent_context: ScopeContext | None,
-    ) -> tuple[LexicalScope | None, SemanticSession]:
-        root_variables = (
-            list(parent_context.env.values())
-            if parent_context is not None and parent_context.session is None
-            else list(self.bp.localvariables or [])
-        )
-        seen: set[int] = set()
-        unique_locals: list[Variable] = []
-        for variable in root_variables:
-            if id(variable) not in seen:
-                seen.add(id(variable))
-                unique_locals.append(variable)
-        picture = BasePicture(
-            header=self.bp.header,
-            name=self.bp.name,
-            program_name=self.bp.program_name,
-            origin_file=self.bp.origin_file,
-            origin_lib=self.bp.origin_lib,
-            datatype_defs=list(self.bp.datatype_defs or []),
-            moduletype_defs=[*list(self.bp.moduletype_defs or []), *moduletype_defs],
-            localvariables=unique_locals,
-            submodules=list(submodules),  # pyright: ignore[reportArgumentType]
-        )
-        synthetic_session = SemanticSession(picture)
-        lexical = synthetic_session.scope_at_logical(module_path)
-        return lexical, synthetic_session
-
     def _concrete_param_mappings(
         self,
         moduletype: ModuleTypeDef,
         instance: ModuleTypeInstance,
         parent_context: ScopeContext | None,
     ) -> dict[str, tuple[Variable, str, list[str], list[str]]] | None:
-        if parent_context is None or getattr(parent_context, "_legacy", True):
+        if parent_context is None:
             return None
         template_scope: LexicalScope | None = None
         for parent_scope in (parent_context._fallback, parent_context._primary):
             if parent_scope is None or parent_scope.kind.value not in {"module_type", "base_picture"}:
                 continue
-            candidate = self.session.scope_at_backend((*parent_scope.module_path, instance.header.name))
-            if candidate is not None and candidate.kind.value == "module_type_instance":
+            candidate, _session = self._find_child_scope(
+                parent_context,
+                (parent_scope,),
+                instance.header.name,
+                "module_type_instance",
+            )
+            if candidate is not None:
                 template_scope = candidate
                 break
         if template_scope is None:
@@ -1428,6 +1340,47 @@ class ContextBuilder:
             )
         return mappings or None
 
+    def build_for_unresolved_instance(
+        self,
+        instance: ModuleTypeInstance,
+        parent_context: ScopeContext,
+        module_path: Sequence[str],
+        display_module_path: Sequence[str],
+    ) -> ScopeContext:
+        session = self.session
+        primary = session.scope_at_logical(module_path)
+        fallback = None
+        if primary is None or primary.kind.value != "module_type_instance":
+            relative, relative_session = self._find_child_scope(
+                parent_context,
+                self._parent_scopes(parent_context),
+                instance.header.name,
+                "module_type_instance",
+            )
+            if relative is not None:
+                primary = relative
+                session = relative_session
+                fallback = parent_context._fallback
+        if primary is None or primary.kind.value != "module_type_instance":
+            raise RuntimeError(
+                f"parser scope missing for module type instance {instance.header.name!r} at {'.'.join(module_path)}"
+            )
+        context = self._wrap(
+            primary=primary,
+            fallback=fallback,
+            module_path=module_path,
+            display_module_path=display_module_path,
+            current_library=parent_context.current_library,
+            current_file=parent_context.current_file,
+            parent_context=parent_context,
+            session=session,
+        )
+        if fallback is not None:
+            # An unresolved instance declares no names of its own, but a
+            # reference still resolves through the enclosing lexical scope.
+            context._env = {}
+        return context
+
     def build_for_typedef(
         self,
         moduletype: ModuleTypeDef,
@@ -1452,23 +1405,24 @@ class ContextBuilder:
         mapping_overrides = self._concrete_param_mappings(moduletype, instance, parent_context)
         primary = session.scope_at_logical(module_path) if module_path else None
         if primary is None or primary.kind.value != "module_type_instance":
-            lexical, synthetic_session = self._adopt_synthetic_scope(
-                module_path=module_path,
-                submodules=[instance],
-                moduletype_defs=[moduletype],
-                parent_context=parent_context,
+            relative, relative_session = self._find_child_scope(
+                parent_context,
+                self._parent_scopes(parent_context),
+                instance.header.name,
+                "module_type_instance",
             )
-            if lexical is not None:
-                primary = lexical
-                session = synthetic_session
+            if relative is not None:
+                primary = relative
+                session = relative_session
+        if primary is None or primary.kind.value != "module_type_instance":
+            raise RuntimeError(
+                f"parser scope missing for module type instance {instance.header.name!r} at {'.'.join(module_path)}"
+            )
         fallback = session.scope_for_moduletype(moduletype)
         current_library = moduletype.origin_lib or (
             parent_context.current_library if parent_context is not None else None
         )
         current_file = moduletype.origin_file or (parent_context.current_file if parent_context is not None else None)
-        if primary is None:
-            primary = fallback
-            fallback = None
         context = self._wrap(
             primary=primary,
             fallback=fallback,
@@ -1515,7 +1469,6 @@ class ContextBuilder:
         instance_path: list[str],
         var_name: str,
         *,
-        root_library: str | None = None,
         graph: ProjectGraph | None = None,
     ) -> Variable | None:
         if not var_name:
@@ -1526,12 +1479,10 @@ class ContextBuilder:
             raw_segments = raw_segments[1:]
         target_segments = raw_segments[:-1] if raw_segments else []
         module_path = [root_name, *target_segments]
-        builder = ContextBuilder(base_picture, root_library=root_library, graph=graph)
-        context = builder.context_at_logical_path(module_path)
-        if context is None:
+        resolution = SemanticSession(base_picture, graph=graph).resolve_instance_global(module_path, var_name)
+        if not resolution.resolved or resolution.declaration is None:
             return None
-        variable, _decl_path, _display = context.resolve_global_name(var_name)
-        return variable
+        return resolution.declaration.declaration
 
     def context_at_logical_path(self, module_path: Sequence[str]) -> ScopeContext | None:
         base_picture = self.bp
@@ -1648,6 +1599,33 @@ def resolve_moduletype_def(
     if result.moduletype is None:
         raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
     return result.moduletype
+
+
+def resolve_moduletype_def_strict(
+    base_picture: BasePicture,
+    moduletype_name: str,
+    *,
+    current_library: str | None = None,
+    current_file: str | None = None,
+    unavailable_libraries: object | None = None,
+    moduletype_index: object | None = None,
+    library_dependencies: object | None = None,
+    source_dependencies: object | None = None,
+    respect_privacy: bool = True,
+) -> ModuleTypeDef:
+    """Resolver seam kept at analyzer module level for tests and plugins.
+
+    The parser owns module-type selection through the shared semantic session;
+    legacy lookup hints that the parser no longer consumes are accepted for
+    call compatibility and explicitly ignored here.
+    """
+    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
+    return resolve_moduletype_def(
+        base_picture,
+        moduletype_name,
+        current_library=current_library,
+        current_file=current_file,
+    )
 
 
 def resolve_module_path(  # noqa: PLR0915
@@ -1805,27 +1783,6 @@ class _RecordLike(Protocol):
     def field(self, field_name: str) -> _FieldLike | None: ...
 
 
-class _LegacyRecordView:
-    """Translate a legacy record object into the parser record field shape."""
-
-    def __init__(self, record: object, library: str | None) -> None:
-        self._record = record
-        self.name = str(getattr(record, "name", ""))
-        self.owner = _RecordOwnerView(library)
-        raw_fields = getattr(record, "fields_by_key", None)
-        fields_by_key: dict[str, _FieldLike] = {}
-        if isinstance(raw_fields, Mapping):
-            mapping = cast(Mapping[object, object], raw_fields)
-            for key, value in mapping.items():
-                fields_by_key[str(key)] = cast(_FieldLike, value)
-        self.fields_by_key = fields_by_key
-        self.fields = tuple(fields_by_key.values())
-        self.field_names = tuple(str(getattr(field, "name", "")) for field in self.fields)
-
-    def field(self, field_name: str) -> _FieldLike | None:
-        return self.fields_by_key.get(identifier_key(field_name))
-
-
 _AmbiguityCallback = Callable[[AmbiguousRecordInfo], None]
 
 
@@ -1837,33 +1794,19 @@ def resolve_record_type(
     on_ambiguity: _AmbiguityCallback | None = None,
 ) -> _RecordLike | None:
     """Resolve a record type through the parser graph, reporting ambiguity."""
-    if isinstance(record_graph, RecordGraph):
-        resolution = record_graph.lookup_record(type_name, library=library)
-        if resolution.ambiguous:
-            if on_ambiguity is not None:
-                on_ambiguity(
-                    AmbiguousRecordInfo(
-                        type_name,
-                        tuple(candidate.library for candidate in resolution.candidates),
-                    )
+    if not isinstance(record_graph, RecordGraph):
+        raise TypeError(f"record graph must be a parser RecordGraph, got {type(record_graph).__name__}")
+    resolution = record_graph.lookup_record(type_name, library=library)
+    if resolution.ambiguous:
+        if on_ambiguity is not None:
+            on_ambiguity(
+                AmbiguousRecordInfo(
+                    type_name,
+                    tuple(candidate.library for candidate in resolution.candidates),
                 )
-            return None
-        return resolution.record
-    legacy_record = getattr(record_graph, "record", None)
-    if callable(legacy_record):
-        try:
-            record: object = legacy_record(type_name, library=library)
-        except ValueError as exc:
-            libraries = getattr(exc, "libraries", None)
-            if libraries is not None and on_ambiguity is not None:
-                on_ambiguity(AmbiguousRecordInfo(type_name, tuple(libraries)))
-            return None
-        if record is None:
-            return None
-        if hasattr(record, "field") and hasattr(record, "owner"):
-            return cast(_RecordLike, record)
-        return _LegacyRecordView(record, getattr(record, "library", library))
-    return None
+            )
+        return None
+    return resolution.record
 
 
 def resolve_record_field_datatype(
@@ -1877,115 +1820,42 @@ def resolve_record_field_datatype(
     """Resolve a variable's field path to its leaf datatype through the parser."""
     if not field_path:
         return variable.datatype
-    if isinstance(record_graph, RecordGraph):
-        resolution = record_graph.lookup_field_path(variable.datatype, tuple(field_path), library=library)
-        if resolution.outcome.kind is OutcomeKind.AMBIGUOUS and on_ambiguity is not None:
-            on_ambiguity(
-                AmbiguousRecordInfo(
-                    str(variable.datatype),
-                    tuple(candidate.library for candidate in resolution.candidates),
-                )
+    if not isinstance(record_graph, RecordGraph):
+        raise TypeError(f"record graph must be a parser RecordGraph, got {type(record_graph).__name__}")
+    resolution = record_graph.lookup_field_path(variable.datatype, tuple(field_path), library=library)
+    if resolution.outcome.kind is OutcomeKind.AMBIGUOUS and on_ambiguity is not None:
+        on_ambiguity(
+            AmbiguousRecordInfo(
+                str(variable.datatype),
+                tuple(candidate.library for candidate in resolution.candidates),
             )
-        if not resolution.resolved or not resolution.fields:
-            return None
-        return resolution.fields[-1].datatype
-    try:
-        return _parser_resolve_variable_field_datatype(variable, tuple(field_path), record_graph)  # type: ignore[arg-type]
-    except ValueError as exc:
-        libraries = getattr(exc, "libraries", None)
-        if libraries is not None and on_ambiguity is not None:
-            on_ambiguity(AmbiguousRecordInfo(str(variable.datatype), tuple(libraries)))
-        return None
-
-
-@dataclass(frozen=True, slots=True)
-class _LegacyCandidate:
-    library: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class _LegacyLeafIssue:
-    kind: LeafIssueKind
-    record: str | None
-    path: tuple[str, ...]
-    candidates: tuple[_LegacyCandidate, ...] = ()
-
-
-_LEGACY_ISSUE_KINDS: dict[str, LeafIssueKind] = {
-    "cycle": LeafIssueKind.CYCLE,
-    "unknown_record": LeafIssueKind.UNKNOWN_RECORD,
-    "ambiguous_record": LeafIssueKind.AMBIGUOUS_RECORD,
-    "opaque_type": LeafIssueKind.OPAQUE_TYPE,
-    "unknown_field": LeafIssueKind.UNKNOWN_FIELD,
-    "unproven_shape": LeafIssueKind.UNPROVEN_SHAPE,
-}
-
-
-class _LegacyPolicy:
-    def __init__(
-        self,
-        *,
-        is_opaque: Callable[[str], bool] | None,
-        on_issue: Callable[[LeafExpansionIssue], None] | None,
-    ) -> None:
-        self._is_opaque = is_opaque
-        self._on_issue = on_issue
-
-    def is_opaque(self, type_name: str) -> bool:
-        return bool(self._is_opaque(type_name)) if callable(self._is_opaque) else False
-
-    def on_issue(self, issue: object) -> None:
-        if not callable(self._on_issue):
-            return
-        legacy_issue = _LegacyLeafIssue(
-            kind=_LEGACY_ISSUE_KINDS.get(str(getattr(issue, "kind", "")), LeafIssueKind.UNKNOWN_RECORD),
-            record=str(getattr(issue, "type_name", None)) if getattr(issue, "type_name", None) is not None else None,
-            path=(),
-            candidates=tuple(
-                _LegacyCandidate(library=library) for library in tuple(getattr(issue, "libraries", ()) or ())
-            ),
         )
-        cast(Callable[[object], None], self._on_issue)(legacy_issue)
+    if not resolution.resolved or not resolution.fields:
+        return None
+    return resolution.fields[-1].datatype
 
 
 def expand_leaf_paths_for(
     record_graph: object,
-    root_type: object,
+    root_type: ScalarDatatype | str,
     *,
     library: str | None = None,
     on_issue: Callable[[LeafExpansionIssue], None] | None = None,
-    is_opaque: Callable[[str], bool] | None = None,
 ) -> list[tuple[str, ...]]:
-    """Expand leaf paths through the parser graph or a legacy test graph."""
-    if isinstance(record_graph, RecordGraph):
-        expansion = expand_leaf_paths(
-            record_graph,
-            cast(ScalarDatatype | str, root_type),
-            library=library,
-            on_issue=on_issue,
-        )
-        paths = [tuple(path) for path in expansion.paths]
-        seen = set(paths)
-        for issue in expansion.issues:
-            issue_path = tuple(issue.path)
-            if issue_path not in seen:
-                seen.add(issue_path)
-                paths.append(issue_path)
-        return paths if paths else [()]
-    legacy_expand = getattr(record_graph, "expand_leaf_paths", None)
-    if callable(legacy_expand):
-        expand_fn = cast(Callable[..., Iterable[Sequence[str]]], legacy_expand)
-        try:
-            rows = expand_fn(
-                root_type,
-                library=library,
-                policy=_LegacyPolicy(is_opaque=is_opaque, on_issue=on_issue),
-            )
-        except TypeError:
-            rows = expand_fn(root_type)
-        return [tuple(row) for row in rows]
-    legacy_iter = getattr(record_graph, "iter_leaf_field_paths", None)
-    if callable(legacy_iter):
-        iterate_fn = cast(Callable[..., Iterable[Sequence[str]]], legacy_iter)
-        return [tuple(row) for row in iterate_fn(root_type, library=library)]
-    return []
+    """Expand leaf paths through the parser record graph."""
+    if not isinstance(record_graph, RecordGraph):
+        raise TypeError(f"record graph must be a parser RecordGraph, got {type(record_graph).__name__}")
+    expansion = expand_leaf_paths(
+        record_graph,
+        root_type,
+        library=library,
+        on_issue=on_issue,
+    )
+    paths = [tuple(path) for path in expansion.paths]
+    seen = set(paths)
+    for issue in expansion.issues:
+        issue_path = tuple(issue.path)
+        if issue_path not in seen:
+            seen.add(issue_path)
+            paths.append(issue_path)
+    return paths if paths else [()]

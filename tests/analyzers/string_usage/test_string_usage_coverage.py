@@ -31,8 +31,9 @@ from sattline_parser.models.ast_model import (
 from sattline_parser.models.expressions import FuncCall, FuncCallStmt, SLExpression, VarRef
 
 from sattlint.analyzers._string_models import StringSlotKey
-from sattlint.analyzers.framework import SimpleReport
+from sattlint.analyzers.framework import AnalysisContext, AnalysisSharedArtifacts, SimpleReport
 from sattlint.analyzers.string_contexts import (
+    AnalysisOriginScope,
     StringModuleContext,
     resolve_string_slot,
     resolve_string_target,
@@ -42,14 +43,15 @@ from sattlint.analyzers.string_usage import (
     analyze_literal_flow,
     analyze_string_capacity,
     analyze_string_style,
+    run_string_capacity,
+    run_string_style,
 )
 from sattlint.analyzers.string_usage._checks import collect_declarations, datatype_label
 from sattlint.analyzers.string_usage._literal_flow import LiteralFlowResult
 from sattlint.analyzers.string_usage._model import SlotTypes
 from sattlint.config.string_capacities import STANDARD_STRING_CAPACITIES
 from sattlint.parser_api import RecordGraph
-from sattlint.resolution import ScopeContext
-from sattlint.utils.casefolding import identifier_key
+from sattlint.resolution import ContextBuilder
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -128,6 +130,17 @@ def _literal_mapping(target: str, value: str | int) -> ParameterMapping:
     )
 
 
+def _global_mapping(target: str, source: str) -> ParameterMapping:
+    return ParameterMapping(
+        target=_varref(target),
+        source=_varref(source),
+        source_type=MappingSource.VARIABLE,
+        is_source_global=True,
+        is_duration=False,
+        source_literal=None,
+    )
+
+
 def _kinds(report: SimpleReport) -> list[str]:
     return [issue.kind for issue in report.issues]
 
@@ -185,31 +198,52 @@ def test_a_mapped_module_parameter_is_not_a_rightsizing_candidate() -> None:
 
 def test_a_declaration_resolving_to_another_module_is_not_collected() -> None:
     root_name = Variable(name="Name", datatype=ScalarDatatype.STRING)
-    parent_scope = ScopeContext(
-        env={identifier_key("Name"): root_name},
-        param_mappings={},
-        module_path=["Root"],
-        display_module_path=["Root"],
-        moduleparameter_keys=frozenset({identifier_key("Name")}),
+    child = _child(
+        parameters=[Variable(name="Name", datatype=ScalarDatatype.STRING)],
+        mappings=[_variable_mapping("Name", "Name")],
     )
-    child_scope = ScopeContext(
-        env={},
-        param_mappings={},
-        module_path=["Root", "Child"],
-        display_module_path=["Root", "Child"],
-        parent_context=parent_scope,
+    base_picture = _base_picture(variables=[root_name], submodules=[child])
+    builder = ContextBuilder(base_picture)
+    parent_scope = builder.build_for_basepicture()
+    child_scope = builder.build_for_single(
+        child,
+        parent_scope,
+        ["Root", "Child"],
+        ["Root<BP>", "Child"],
     )
-    node = _child(parameters=[Variable(name="Name", datatype=ScalarDatatype.STRING)])
     context = StringModuleContext(
         path=("Root", "Child"),
         scope=child_scope,
-        node=node,
+        node=child,
         literal_bindings=(),
     )
-    base_picture = _base_picture()
 
     declarations = collect_declarations(
         (context,),
+        types=SlotTypes(
+            capacities=STANDARD_STRING_CAPACITIES,
+            record_graph=RecordGraph.from_basepicture(base_picture),
+        ),
+    )
+
+    assert declarations == {}
+
+
+def test_a_globally_mapped_module_parameter_is_not_collected_as_a_local() -> None:
+    root_variable = Variable(name="RootName", datatype=ScalarDatatype.STRING)
+    child = _child(
+        parameters=[Variable(name="Name", datatype=ScalarDatatype.STRING)],
+        mappings=[_global_mapping("Name", "RootName")],
+    )
+    base_picture = _base_picture(variables=[root_variable], submodules=[child])
+    contexts = ExactStringInferenceEngine(
+        base_picture,
+        capacities=STANDARD_STRING_CAPACITIES,
+    ).module_contexts()
+    child_context = next(context for context in contexts if context.path == ("Root", "Child"))
+
+    declarations = collect_declarations(
+        (child_context,),
         types=SlotTypes(
             capacities=STANDARD_STRING_CAPACITIES,
             record_graph=RecordGraph.from_basepicture(base_picture),
@@ -227,20 +261,18 @@ def test_a_dotted_declaration_name_is_not_collected_as_a_local() -> None:
         var_list=[Variable(name="Field", datatype=ScalarDatatype.STRING)],
     )
     field_owner = Variable(name="Name", datatype="PayloadType")
-    scope = ScopeContext(
-        env={identifier_key("Name"): field_owner},
-        param_mappings={},
-        module_path=["Root", "Child"],
-        display_module_path=["Root", "Child"],
+    dotted = Variable(name="Name.Field", datatype=ScalarDatatype.STRING)
+    base_picture = _base_picture(
+        variables=[field_owner, dotted],
+        datatype_defs=[payload],
     )
-    node = _child(variables=[Variable(name="Name.Field", datatype=ScalarDatatype.STRING)])
+    scope = ContextBuilder(base_picture).build_for_basepicture()
     context = StringModuleContext(
-        path=("Root", "Child"),
+        path=("Root",),
         scope=scope,
-        node=node,
+        node=base_picture,
         literal_bindings=(),
     )
-    base_picture = _base_picture(datatype_defs=[payload])
 
     declarations = collect_declarations(
         (context,),
@@ -273,7 +305,8 @@ def test_an_assignment_to_an_undeclared_target_is_not_a_literal_overflow() -> No
 
 
 def test_an_unknown_slot_reference_returns_no_slot() -> None:
-    scope = ScopeContext(env={}, param_mappings={}, module_path=["Root"], display_module_path=["Root"])
+    base_picture = _base_picture()
+    scope = ContextBuilder(base_picture).build_for_basepicture()
 
     assert resolve_string_slot(scope, "Missing") is None
     assert resolve_string_target(scope, _varref("Missing")) is None
@@ -439,3 +472,116 @@ def test_an_ambiguous_record_field_datatype_is_not_treated_as_a_string() -> None
     report = analyze_string_capacity(bp, string_capacities=STANDARD_STRING_CAPACITIES)
 
     assert _kinds(report) == []
+
+
+def test_a_mapped_parameter_initializer_overflow_is_not_reported() -> None:
+    root_name = Variable(name="RootName", datatype=ScalarDatatype.STRING)
+    child = _child(
+        parameters=[
+            Variable(name="Name", datatype=ScalarDatatype.STRING, init_value="x" * 50),
+        ],
+        mappings=[_variable_mapping("Name", "RootName")],
+    )
+    bp = _base_picture(variables=[root_name], submodules=[child])
+
+    report = analyze_string_capacity(bp, string_capacities=STANDARD_STRING_CAPACITIES)
+
+    assert _kinds(report) == []
+
+
+def test_registry_entrypoints_share_one_analysis_bundle() -> None:
+    bp = _base_picture(
+        variables=[
+            Variable(name="Source", datatype=ScalarDatatype.STRING),
+            Variable(name="Target", datatype=ScalarDatatype.STRING),
+        ],
+        code=[_call("CopyVariable", _varref("Source"), _varref("Target"))],
+    )
+    shared = AnalysisSharedArtifacts()
+    context = AnalysisContext(
+        base_picture=bp,
+        shared_artifacts=shared,
+        string_capacities=STANDARD_STRING_CAPACITIES,
+    )
+
+    capacity_report = run_string_capacity(context)
+    style_report = run_string_style(context)
+
+    assert _kinds(capacity_report) == _kinds(analyze_string_capacity(bp, string_capacities=STANDARD_STRING_CAPACITIES))
+    assert _kinds(style_report) == ["string_style.generic_copy"]
+    assert len(shared.artifacts) == 1
+
+
+def _foreign_typedef() -> ModuleTypeDef:
+    return ModuleTypeDef(
+        name="ForeignType",
+        localvariables=[Variable(name="Tag", datatype=ScalarDatatype.STRING)],
+        moduledef=ModuleDef(),
+        origin_file="ForeignLib.s",
+        origin_lib="ForeignLib",
+    )
+
+
+def _foreign_instance_base_picture() -> BasePicture:
+    return replace(
+        _base_picture(
+            moduletype_defs=[_foreign_typedef()],
+            submodules=[ModuleTypeInstance(header=_hdr("Instance"), moduletype_name="ForeignType")],
+        ),
+        origin_file="Unit.s",
+        origin_lib="UnitLib",
+    )
+
+
+def test_the_engine_ports_foreign_instances_when_requested() -> None:
+    bp = _foreign_instance_base_picture()
+    origin_scope = AnalysisOriginScope(
+        origin_file="Unit.s",
+        origin_lib="UnitLib",
+        analyzed_target_is_library=True,
+    )
+
+    engine = ExactStringInferenceEngine(bp, capacities=STANDARD_STRING_CAPACITIES, origin_scope=origin_scope)
+
+    foreign = next(context for context in engine.module_contexts() if context.path == ("Root", "Instance"))
+    assert foreign.origin_file == "ForeignLib.s"
+    assert foreign.origin_lib == "ForeignLib"
+    assert foreign.scope.module_path == ["Root", "Instance"]
+
+
+def test_the_engine_can_omit_foreign_instances() -> None:
+    bp = _foreign_instance_base_picture()
+    origin_scope = AnalysisOriginScope(
+        origin_file="Unit.s",
+        origin_lib="UnitLib",
+        analyzed_target_is_library=True,
+    )
+
+    engine = ExactStringInferenceEngine(
+        bp,
+        capacities=STANDARD_STRING_CAPACITIES,
+        origin_scope=origin_scope,
+        include_foreign_contexts=False,
+    )
+
+    assert [context.path for context in engine.module_contexts()] == [("Root",)]
+
+
+def test_the_engine_reuses_a_resolved_moduletype_for_repeated_instances() -> None:
+    typedef = ModuleTypeDef(
+        name="Unit",
+        localvariables=[Variable(name="Tag", datatype=ScalarDatatype.STRING)],
+        moduledef=ModuleDef(),
+    )
+    bp = _base_picture(
+        moduletype_defs=[typedef],
+        submodules=[
+            ModuleTypeInstance(header=_hdr("First"), moduletype_name="Unit"),
+            ModuleTypeInstance(header=_hdr("Second"), moduletype_name="Unit"),
+        ],
+    )
+
+    engine = ExactStringInferenceEngine(bp, capacities=STANDARD_STRING_CAPACITIES)
+
+    paths = {context.path for context in engine.module_contexts()}
+    assert {("Root", "First"), ("Root", "Second")} <= paths

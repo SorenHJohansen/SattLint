@@ -1,34 +1,58 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, fields, is_dataclass
+from bisect import bisect_right
+from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Sequence as SequenceABC
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from sattlint.parser_api import (
     BasePicture,
     CodeComment,
+    CodeItem,
+    Equation,
     FrameModule,
+    IfStmt,
+    ModuleCode,
     ModuleTypeDef,
     ModuleTypeInstance,
+    Sequence,
     SFCAlternative,
     SFCBodyItem,
     SFCParallel,
     SFCStep,
     SFCSubsequence,
+    SFCTransitionSub,
     SingleModule,
+    SourceSpan,
+    is_compressed,
     load_source_text,
+    preprocess_source,
+    source_text_for_parse,
 )
 
 from ..analyzers.framework import AnalysisContext, Issue
 from ..models.project_graph import ProjectGraph
 from ..reporting.comment_code_report import CommentCodeHit, CommentCodeReport
 from ..utils.casefolding import identifier_key
-from ..utils.text_processing import find_comments_with_code
-from .shared.ast_node_helpers import is_object_sequence
+from ..utils.text_processing import (
+    CommentScanHit,
+    comment_code_indicators,
+    find_comments_with_code,
+)
 
 _SOURCE_SUFFIXES = {".s", ".x"}
 _COMMENT_PREVIEW_MAX_LEN = 120
+
+__all__ = [
+    "CommentStructure",
+    "CommentStructureIndex",
+    "_comment_module_paths",
+    "_comment_structure_index",
+    "analyze_comment_code",
+    "analyze_comment_code_files",
+]
 
 type _StructureKind = Literal["equation", "sequence", "step"]
 
@@ -64,7 +88,7 @@ class CommentStructureIndex:
     offsets from a different file would otherwise match by coincidence.
     """
 
-    def __init__(self, source_name: str | None, spans: Sequence[_StructureSpan]) -> None:
+    def __init__(self, source_name: str | None, spans: SequenceABC[_StructureSpan]) -> None:
         self.source_name = source_name
         self._spans = tuple(sorted(spans, key=lambda span: span.end - span.start))
 
@@ -118,18 +142,152 @@ def _format_line_range(start_line: int, end_line: int) -> str:
     return f"{start_line}-{end_line}"
 
 
-def _iter_code_comments(value: object) -> Iterator[CodeComment]:
-    if isinstance(value, CodeComment):
-        yield value
-        return
-    if is_object_sequence(value):
-        for item in value:
-            yield from _iter_code_comments(item)
-        return
-    if not is_dataclass(value) or isinstance(value, type):
-        return
-    for field in fields(value):
-        yield from _iter_code_comments(getattr(value, field.name))
+@dataclass(frozen=True, slots=True)
+class _AstComment:
+    """One parsed code comment with its module path and enclosing names."""
+
+    comment: CodeComment
+    span: SourceSpan
+    module_path: tuple[str, ...]
+    equation_name: str | None
+    sequence_name: str | None
+    step_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _CommentAstData:
+    source_name: str | None
+    complete: bool
+    module_paths_by_line: dict[tuple[str, int], tuple[str, ...]]
+    spans: tuple[_StructureSpan, ...]
+    comments: tuple[_AstComment, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _CommentAstIndex:
+    module_paths_by_line: dict[tuple[str, int], tuple[str, ...]]
+    structure_index: CommentStructureIndex
+    comments_by_source: dict[str, tuple[_AstComment, ...]]
+
+
+def _iter_code_item_comments(items: Iterable[CodeItem]) -> Iterator[CodeComment]:
+    for item in items:
+        if isinstance(item, CodeComment):
+            yield item
+        elif isinstance(item, IfStmt):
+            for _condition, body in item.branches:
+                yield from _iter_code_item_comments(body)
+            if item.else_block is not None:
+                yield from _iter_code_item_comments(item.else_block)
+
+
+class _CommentAstCollector:
+    """Collect comment nodes and structure spans in one typed AST walk."""
+
+    def __init__(self, source_name: str) -> None:
+        self.source_name = source_name
+        self.complete = True
+        self.module_paths_by_line: dict[tuple[str, int], tuple[str, ...]] = {}
+        self.spans: list[_StructureSpan] = []
+        self.comments: list[_AstComment] = []
+
+    def visit(
+        self,
+        node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
+        module_path: tuple[str, ...],
+    ) -> None:
+        modulecode = node.modulecode
+        if modulecode is not None:
+            self._collect_modulecode_comments(modulecode, module_path)
+            _collect_modulecode_spans(modulecode, module_path, self.spans)
+        for child in node.submodules or ():
+            if isinstance(child, ModuleTypeInstance):
+                continue
+            self.visit(child, (*module_path, child.header.name))
+
+    def _collect_modulecode_comments(self, modulecode: ModuleCode, module_path: tuple[str, ...]) -> None:
+        seen_nodes: set[int] = set()
+        for group in (modulecode.items, modulecode.sequences, modulecode.equationblocks):
+            if not group:
+                continue
+            for node in group:
+                identity = id(node)
+                if identity in seen_nodes:
+                    continue
+                seen_nodes.add(identity)
+                if isinstance(node, Equation):
+                    for comment in _iter_code_item_comments(node.code):
+                        self._add_comment(comment, module_path, node.name, None, None)
+                else:
+                    self._collect_sequence_comments(node, module_path)
+
+    def _collect_sequence_comments(self, sequence: Sequence, module_path: tuple[str, ...]) -> None:
+        for item in sequence.code:
+            self._collect_sequence_item(item, module_path, sequence.name, None)
+
+    def _collect_sequence_item(
+        self,
+        item: SFCBodyItem | CodeComment,
+        module_path: tuple[str, ...],
+        sequence_name: str | None,
+        step_name: str | None,
+    ) -> None:
+        if isinstance(item, CodeComment):
+            self._add_comment(item, module_path, None, sequence_name, step_name)
+        elif isinstance(item, SFCStep):
+            for block in (item.code.enter, item.code.active, item.code.exit):
+                for comment in _iter_code_item_comments(block):
+                    self._add_comment(comment, module_path, None, sequence_name, item.name)
+        elif isinstance(item, (SFCAlternative, SFCParallel)):
+            for branch in item.branches:
+                for child in branch:
+                    self._collect_sequence_item(child, module_path, sequence_name, None)
+        elif isinstance(item, (SFCSubsequence, SFCTransitionSub)):
+            for child in item.body:
+                self._collect_sequence_item(child, module_path, sequence_name, None)
+
+    def _add_comment(
+        self,
+        comment: CodeComment,
+        module_path: tuple[str, ...],
+        equation_name: str | None,
+        sequence_name: str | None,
+        step_name: str | None,
+    ) -> None:
+        span = comment.span
+        if span is None:
+            self.complete = False
+            return
+        self.module_paths_by_line.setdefault((self.source_name, span.line), module_path)
+        self.comments.append(
+            _AstComment(
+                comment=comment,
+                span=span,
+                module_path=module_path,
+                equation_name=equation_name,
+                sequence_name=sequence_name,
+                step_name=step_name,
+            )
+        )
+
+
+def _collect_comment_ast(base_picture: BasePicture) -> _CommentAstData:
+    root_name = base_picture.header.name
+    origin_file = base_picture.origin_file
+    if not root_name or not origin_file:
+        return _CommentAstData(None, True, {}, (), ())
+    source_name = identifier_key(Path(origin_file).name)
+    collector = _CommentAstCollector(source_name)
+    for moduletype in base_picture.moduletype_defs or ():
+        collector.visit(moduletype, (root_name, f"TypeDef:{moduletype.name}"))
+    collector.visit(base_picture, (root_name,))
+    return _CommentAstData(
+        source_name=source_name,
+        complete=collector.complete,
+        module_paths_by_line=collector.module_paths_by_line,
+        spans=tuple(collector.spans),
+        comments=tuple(collector.comments),
+    )
 
 
 def _comment_module_paths(base_picture: BasePicture) -> dict[tuple[str, int], tuple[str, ...]]:
@@ -141,31 +299,7 @@ def _comment_module_paths(base_picture: BasePicture) -> dict[tuple[str, int], tu
     headers. Paths use the ``TypeDef:`` marker for moduletype-owned code; the
     checks pipeline rewrites those to a real invocation before display.
     """
-    paths: dict[tuple[str, int], tuple[str, ...]] = {}
-    root_name = base_picture.header.name
-    if not root_name:
-        return paths
-    origin_file = getattr(base_picture, "origin_file", None)
-    if not origin_file:
-        return paths
-    source_name = identifier_key(Path(origin_file).name)
-
-    def walk(node: BasePicture | SingleModule | FrameModule | ModuleTypeDef, path: tuple[str, ...]) -> None:
-        modulecode = node.modulecode
-        if modulecode is not None:
-            for comment in _iter_code_comments(modulecode):
-                span = comment.span
-                if span is not None:
-                    paths.setdefault((source_name, span.line), path)
-        for child in node.submodules or ():
-            if isinstance(child, ModuleTypeInstance):
-                continue
-            walk(child, (*path, child.header.name))
-
-    for moduletype in base_picture.moduletype_defs or ():
-        walk(moduletype, (root_name, f"TypeDef:{moduletype.name}"))
-    walk(base_picture, (root_name,))
-    return paths
+    return _collect_comment_ast(base_picture).module_paths_by_line
 
 
 def _comment_structure_index(base_picture: BasePicture) -> CommentStructureIndex:
@@ -175,37 +309,33 @@ def _comment_structure_index(base_picture: BasePicture) -> CommentStructureIndex
     commented headers, or ``Name = value`` clauses in invocation headers the way
     the text-level section stack can.
     """
-    root_name = base_picture.header.name
-    origin_file = base_picture.origin_file
-    if not root_name or not origin_file:
-        return CommentStructureIndex(None, ())
-    spans: list[_StructureSpan] = []
-    for moduletype in base_picture.moduletype_defs or ():
-        _collect_structure_spans(moduletype, (root_name, f"TypeDef:{moduletype.name}"), spans)
-    _collect_structure_spans(base_picture, (root_name,), spans)
-    return CommentStructureIndex(identifier_key(Path(origin_file).name), spans)
+    data = _collect_comment_ast(base_picture)
+    return CommentStructureIndex(data.source_name, data.spans)
 
 
-def _collect_structure_spans(
-    node: BasePicture | SingleModule | FrameModule | ModuleTypeDef,
+def _comment_ast_index(base_picture: BasePicture) -> _CommentAstIndex:
+    data = _collect_comment_ast(base_picture)
+    structure_index = CommentStructureIndex(data.source_name, data.spans)
+    comments_by_source: dict[str, tuple[_AstComment, ...]] = {}
+    if data.source_name is not None and data.complete:
+        comments_by_source[data.source_name] = data.comments
+    return _CommentAstIndex(data.module_paths_by_line, structure_index, comments_by_source)
+
+
+def _collect_modulecode_spans(
+    modulecode: ModuleCode,
     module_path: tuple[str, ...],
     spans: list[_StructureSpan],
 ) -> None:
-    modulecode = node.modulecode
-    if modulecode is not None:
-        for equation in modulecode.equationblocks or ():
-            span = equation.declaration_span
-            if span is not None:
-                _add_structure_span(spans, "equation", equation.name, span.start, span.end, module_path)
-        for sequence in modulecode.sequences or ():
-            span = sequence.declaration_span
-            if span is not None:
-                _add_structure_span(spans, "sequence", sequence.name, span.start, span.end, module_path)
-            _collect_step_spans(sequence.code, module_path, spans)
-    for child in node.submodules or ():
-        if isinstance(child, ModuleTypeInstance):
-            continue
-        _collect_structure_spans(child, (*module_path, child.header.name), spans)
+    for equation in modulecode.equationblocks or ():
+        span = equation.declaration_span
+        if span is not None:
+            _add_structure_span(spans, "equation", equation.name, span.start, span.end, module_path)
+    for sequence in modulecode.sequences or ():
+        span = sequence.declaration_span
+        if span is not None:
+            _add_structure_span(spans, "sequence", sequence.name, span.start, span.end, module_path)
+        _collect_step_spans(sequence.code, module_path, spans)
 
 
 def _add_structure_span(
@@ -235,7 +365,7 @@ def _collect_step_spans(
         elif isinstance(item, (SFCAlternative, SFCParallel)):
             for branch in item.branches:
                 _collect_step_spans(branch, module_path, spans)
-        elif isinstance(item, SFCSubsequence):
+        elif isinstance(item, (SFCSubsequence, SFCTransitionSub)):
             _collect_step_spans(item.body, module_path, spans)
 
 
@@ -278,12 +408,153 @@ def _comment_code_site(
     return str(path)
 
 
+def _comment_inner_text(comment: CodeComment) -> str:
+    """Return a comment's inner text as the text scanner would collect it."""
+    text = comment.text
+    index = 2 if text.startswith("(*") else 0
+    depth = 1
+    pieces: list[str] = []
+    length = len(text)
+    while index < length and depth > 0:
+        ch = text[index]
+        next_ch = text[index + 1] if index + 1 < length else None
+        if ch == "(" and next_ch == "*":
+            depth += 1
+            index += 2
+            continue
+        if ch == "*" and next_ch == ")":
+            depth -= 1
+            index += 2
+            continue
+        pieces.append(ch)
+        index += 2 if ch == "\r" and next_ch == "\n" else 1
+    return "".join(pieces)
+
+
+@dataclass(frozen=True, slots=True)
+class _DecodedSourceMap:
+    """Decoded-text offsets and line starts for one compressed source file."""
+
+    start_offsets: dict[int, int]
+    line_starts: tuple[int, ...]
+
+
+def _decoded_line_starts(text: str) -> tuple[int, ...]:
+    starts = [0]
+    index = 0
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        if ch == "\r":
+            index += 2 if index + 1 < length and text[index + 1] == "\n" else 1
+            starts.append(index)
+        elif ch == "\n":
+            index += 1
+            starts.append(index)
+        else:
+            index += 1
+    return tuple(starts)
+
+
+def _line_col_at(line_starts: tuple[int, ...], offset: int) -> tuple[int, int]:
+    line_index = bisect_right(line_starts, offset) - 1
+    return line_index + 1, offset - line_starts[line_index] + 1
+
+
+def _decoded_source_map(path: Path, comments: tuple[_AstComment, ...]) -> _DecodedSourceMap | None:
+    if not comments:
+        return None
+    try:
+        parse_text = source_text_for_parse(path)
+        if not is_compressed(parse_text):
+            return None
+        document = preprocess_source(parse_text)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if document.is_identity():
+        return None
+    char_map = document.char_map or ()
+    wanted = {entry.span.start for entry in comments}
+    start_offsets: dict[int, int] = {}
+    for norm_index, original_offset in enumerate(char_map):
+        if original_offset in wanted:
+            start_offsets[original_offset] = norm_index
+            if len(start_offsets) == len(wanted):
+                break
+    if len(start_offsets) != len(wanted):
+        return None
+    return _DecodedSourceMap(
+        start_offsets=start_offsets,
+        line_starts=_decoded_line_starts(document.normalized_text),
+    )
+
+
+def _comment_end_position(span: SourceSpan, text: str) -> tuple[int, int]:
+    """Return the one-based line and column just after one comment token."""
+    line = span.line
+    column = span.column
+    index = 0
+    length = len(text)
+    while index < length:
+        ch = text[index]
+        if ch == "\r":
+            line += 1
+            column = 1
+            index += 2 if index + 1 < length and text[index + 1] == "\n" else 1
+        elif ch == "\n":
+            line += 1
+            column = 1
+            index += 1
+        else:
+            column += 1
+            index += 1
+    return line, column
+
+
+def _iter_ast_scan_hits(
+    comments: Iterable[_AstComment],
+    source_map: _DecodedSourceMap | None = None,
+) -> Iterator[CommentScanHit]:
+    for entry in sorted(comments, key=lambda item: item.span.start):
+        comment = entry.comment
+        inner_text = _comment_inner_text(comment)
+        indicators = comment_code_indicators(inner_text)
+        if not indicators:
+            continue
+        if source_map is None:
+            start_line = entry.span.line
+            start_col = entry.span.column
+            start_offset = entry.span.start
+            end_offset = entry.span.end
+            end_line, end_col = _comment_end_position(entry.span, comment.text)
+        else:
+            start_offset = source_map.start_offsets[entry.span.start]
+            end_offset = start_offset + len(comment.text)
+            start_line, start_col = _line_col_at(source_map.line_starts, start_offset)
+            end_line, end_col = _line_col_at(source_map.line_starts, end_offset)
+        yield CommentScanHit(
+            start_line=start_line,
+            end_line=end_line,
+            start_col=start_col,
+            end_col=end_col,
+            start_offset=start_offset,
+            end_offset=end_offset,
+            text=inner_text,
+            indicators=indicators,
+            module_path=entry.module_path,
+            equation_name=entry.equation_name,
+            sequence_name=entry.sequence_name,
+            step_name=entry.step_name,
+        )
+
+
 def analyze_comment_code_files(
     paths: Iterable[Path],
     basepicture_name: str,
     *,
     module_paths_by_line: Mapping[tuple[str, int], tuple[str, ...]] | None = None,
     structure_index: CommentStructureIndex | None = None,
+    ast_comments_by_source: Mapping[str, tuple[_AstComment, ...]] | None = None,
 ) -> CommentCodeReport:
     hits: list[CommentCodeHit] = []
     issues: list[Issue] = []
@@ -295,15 +566,21 @@ def analyze_comment_code_files(
         if path.suffix.lower() not in _SOURCE_SUFFIXES:
             continue
         files_scanned += 1
-        try:
-            text = _read_source_text(path)
-        except (OSError, UnicodeError, ValueError):
-            continue
-
         source_name = identifier_key(path.name)
+        ast_comments = ast_comments_by_source.get(source_name) if ast_comments_by_source is not None else None
+        if ast_comments is not None:
+            source_map = _decoded_source_map(path, ast_comments)
+            scan_hits: Iterable[CommentScanHit] = _iter_ast_scan_hits(ast_comments, source_map)
+        else:
+            try:
+                text = _read_source_text(path)
+            except (OSError, UnicodeError, ValueError):
+                continue
+            scan_hits = find_comments_with_code(text)
+
         index = structure_index if structure_index is not None and structure_index.source_name == source_name else None
 
-        for hit in find_comments_with_code(text):
+        for hit in scan_hits:
             structure = index.for_comment(hit.start_offset, hit.end_offset) if index is not None else None
             if structure is not None:
                 equation_name = structure.equation_name
@@ -376,10 +653,11 @@ def _target_source_paths(context: AnalysisContext) -> set[Path] | None:
     graph = context.graph
     if not isinstance(graph, ProjectGraph):
         return None
-    root_source_path = graph.root_source_path_for_basepicture(context.base_picture)
+    view = graph.view
+    root_source_path = view.source_path_for_basepicture(context.base_picture)
     if root_source_path is not None:
         return {root_source_path}
-    return set(graph.source_files) or None
+    return set(view.source_files()) or None
 
 
 def _source_base_picture(context: AnalysisContext) -> BasePicture:
@@ -392,7 +670,8 @@ def _source_base_picture(context: AnalysisContext) -> BasePicture:
     graph = context.graph
     if not isinstance(graph, ProjectGraph):
         return context.base_picture
-    root = graph.program_for(graph.program_name_for(context.base_picture))
+    view = graph.view
+    root = view.program_for(view.program_name_for(context.base_picture))
     if isinstance(root, BasePicture):
         return root
     return context.base_picture
@@ -407,9 +686,11 @@ def analyze_comment_code(context: AnalysisContext) -> CommentCodeReport:
             skipped_reason="Source files were not available, so comment-code analysis did not run.",
         )
     source = _source_base_picture(context)
+    comment_index = _comment_ast_index(source)
     return analyze_comment_code_files(
         paths,
         context.base_picture.header.name,
-        module_paths_by_line=_comment_module_paths(source),
-        structure_index=_comment_structure_index(source),
+        module_paths_by_line=comment_index.module_paths_by_line,
+        structure_index=comment_index.structure_index,
+        ast_comments_by_source=comment_index.comments_by_source,
     )

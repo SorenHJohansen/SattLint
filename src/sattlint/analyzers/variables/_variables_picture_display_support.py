@@ -16,15 +16,21 @@ from sattlint.parser_api import (
 )
 
 from ...graphics.picture_display_runtime import correlate_composite_records
-from ...resolution import AccessKind, ScopeContext, decorate_segment
+from ...resolution import (
+    AccessKind,
+    ScopeContext,
+    decorate_segment,
+)
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_equal, identifier_key
+from ..shared.scope_service import build_typedef_root_context as _build_typedef_root_context
 
 if TYPE_CHECKING:
     from . import VariablesAnalyzer
 
 
 def _default_resolve_moduletype_def_strict(
-    base_picture: object,
+    base_picture: BasePicture,
     moduletype_name: str,
     *,
     current_library: str | None = None,
@@ -35,17 +41,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    from ...resolution import SemanticSession  # noqa: PLC0415
-
-    result = SemanticSession(base_picture).resolve_moduletype(  # type: ignore[arg-type]
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
@@ -85,31 +91,7 @@ def build_typedef_root_context(
     moduletype: ModuleTypeDef,
     path: list[str],
 ) -> ScopeContext:
-    display_path = [decorate_segment(path[0], "BP"), decorate_segment(path[1], "TD")]
-    builder = getattr(self, "context_builder", None)
-    if builder is not None:
-        context = builder.build_typedef_declaration(
-            moduletype,
-            path.copy(),
-            display_path,
-        )
-    else:
-        env = {identifier_key(variable.name): variable for variable in moduletype.moduleparameters or []}
-        env.update({identifier_key(variable.name): variable for variable in moduletype.localvariables or []})
-        context = ScopeContext(
-            env=env,
-            param_mappings={},
-            module_path=path.copy(),
-            display_module_path=display_path,
-            moduleparameter_keys=frozenset(
-                identifier_key(variable.name) for variable in (moduletype.moduleparameters or [])
-            ),
-            current_library=moduletype.origin_lib,
-            current_file=moduletype.origin_file,
-            parent_context=None,
-        )
-    self._contexts_by_module_path[tuple(path)] = context
-    return context
+    return _build_typedef_root_context(self, moduletype, path)
 
 
 def _resolve_root_owned_typedef(self: VariablesAnalyzer, typedef_name: str) -> ModuleTypeDef | None:

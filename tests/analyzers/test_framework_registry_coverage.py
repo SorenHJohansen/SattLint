@@ -19,6 +19,7 @@ from sattlint.analyzers.framework import (
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
 from sattlint.parser_api import RecordGraph
+from tests.helpers.parser_project_graph import project_graph_from_pictures
 
 
 def _hdr(name: str) -> ModuleHeader:
@@ -89,8 +90,11 @@ def test_simple_report_summary_sorts_findings_and_renders_guidance() -> None:
 
 def test_build_analysis_context_fills_origin_from_the_graph_root_origin() -> None:
     base_picture = _base_picture("Root")
-    graph = ProjectGraph(ast_by_name={"Root": base_picture})
-    graph.record_root_origin("Root", source_path=Path("Root.s"), library_name="RootLib")
+    graph = project_graph_from_pictures(
+        {"Root": base_picture},
+        source_paths={"Root": Path("Root.s")},
+        libraries={"Root": "RootLib"},
+    )
 
     context = build_analysis_context(base_picture, graph=graph)
 
@@ -102,8 +106,11 @@ def test_build_analysis_context_fills_origin_from_the_graph_root_origin() -> Non
 
 def test_build_analysis_context_keeps_the_picture_when_its_origin_already_matches() -> None:
     base_picture = _base_picture("Root", origin_file="Root.s")
-    graph = ProjectGraph(ast_by_name={"Root": base_picture})
-    graph.record_root_origin("Root", source_path=Path("Root.s"))
+    graph = project_graph_from_pictures(
+        {"Root": base_picture},
+        source_paths={"Root": Path("Root.s")},
+        libraries={"Root": None},
+    )
 
     context = build_analysis_context(base_picture, graph=graph)
 

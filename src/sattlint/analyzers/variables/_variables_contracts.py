@@ -18,7 +18,9 @@ from sattlint.parser_api import (
     Variable,
     VarRef,
 )
+from sattlint.parser_api import split_dotted_name as _split_dotted_name
 
+from ...core.string_inference import is_string_datatype
 from ...reporting.variables_report import IssueKind
 from ...resolution import (
     AmbiguousRecordInfo,
@@ -27,6 +29,7 @@ from ...resolution import (
     varname_base,
     varname_full,
 )
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_key
 from ..shared._walk_utils import iter_nested_modules
 from ..shared.variable_utils import mapping_target_name
@@ -47,17 +50,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    from ...resolution import SemanticSession  # noqa: PLC0415
-
-    result = SemanticSession(base_picture).resolve_moduletype(
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
@@ -71,27 +74,16 @@ _PARAM_MAPPING_CHECK_ISSUE_KINDS: frozenset[IssueKind] = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class TypedefUsageKey:
-    """Per-file identity for a module type's usage facts.
-
-    A module type name is only unique inside its library, and one library can
-    hold several files that declare the same name. The library and the file
-    therefore both participate, so usage facts never merge across definitions.
-    Root-owned types carry no library and share the empty string; a definition
-    without a source file shares the empty file.
-    """
-
-    library: str
-    name: str
-    file: str = ""
-
-
-def typedef_usage_key(moduletype: ModuleTypeDef) -> TypedefUsageKey:
-    return TypedefUsageKey(
-        library=identifier_key(moduletype.origin_lib or ""),
-        name=identifier_key(moduletype.name),
-        file=identifier_key(moduletype.origin_file or ""),
+def moduletype_resolution_key(
+    moduletype_name: str,
+    current_library: str | None,
+    current_file: str | None,
+) -> tuple[str, str, str]:
+    """Cache key for one module-type name resolved in a declaring scope."""
+    return (
+        identifier_key(moduletype_name),
+        identifier_key(current_library) if current_library else "",
+        identifier_key(current_file) if current_file else "",
     )
 
 
@@ -198,29 +190,48 @@ def _check_param_mappings_for_type_instance(
     if not _should_collect_any_issue_kinds(self, _PARAM_MAPPING_CHECK_ISSUE_KINDS):
         return
 
-    if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
-        try:
-            mt = resolve_moduletype_def_strict(
-                self.bp,
+    resolution_cache = self.moduletype_resolution_cache
+    has_cached_moduletype = False
+    cached_moduletype: ModuleTypeDef | None = None
+    parent_file = getattr(parent_context, "current_file", None)
+    candidate_libraries = [current_library]
+    parent_library = getattr(parent_context, "current_library", None)
+    if parent_library != current_library:
+        candidate_libraries.append(parent_library)
+    for library in candidate_libraries:
+        key = moduletype_resolution_key(inst.moduletype_name, library, parent_file)
+        if key in resolution_cache:
+            cached_moduletype = resolution_cache[key]
+            has_cached_moduletype = True
+            break
+    if not has_cached_moduletype:
+        if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+            try:
+                mt = resolve_moduletype_def_strict(
+                    self.bp,
+                    inst.moduletype_name,
+                    current_library=current_library,
+                    current_file=getattr(parent_context, "current_file", None),
+                    unavailable_libraries=self.unavailable_libraries,
+                    moduletype_index=getattr(self, "typedef_index", None),
+                    library_dependencies=getattr(self, "library_dependencies", None),
+                    source_dependencies=getattr(self, "source_dependencies", None),
+                    respect_privacy=False,
+                )
+            except ValueError:
+                return
+        else:
+            mt = self.context_builder.resolve_moduletype(
                 inst.moduletype_name,
                 current_library=current_library,
                 current_file=getattr(parent_context, "current_file", None),
-                unavailable_libraries=self.unavailable_libraries,
-                moduletype_index=getattr(self, "typedef_index", None),
-                library_dependencies=getattr(self, "library_dependencies", None),
-                source_dependencies=getattr(self, "source_dependencies", None),
-                respect_privacy=False,
             )
-        except ValueError:
-            return
+            if mt is None:
+                return
     else:
-        mt = self.context_builder.resolve_moduletype(
-            inst.moduletype_name,
-            current_library=current_library,
-            current_file=getattr(parent_context, "current_file", None),
-        )
-        if mt is None:
+        if cached_moduletype is None:
             return
+        mt = cached_moduletype
     params_by_name = {identifier_key(v.name): v for v in (mt.moduleparameters or [])}
     for pm in inst.parametermappings or []:
         tgt_name = mapping_target_name(pm)
@@ -259,22 +270,37 @@ def _source_issue_metadata(
     source_ref: object,
     source_var: Variable | None,
 ) -> SourceIssueMetadata:
+    _missing = object()
+
     def _issue_variable(variable: Variable, field_path: str) -> Variable:
         if not field_path:
             return variable
 
         field_segments = tuple(segment for segment in field_path.split(".") if segment)
-        try:
-            datatype = _resolve_variable_field_datatype(
-                variable,
-                field_segments,
-                self.record_graph,
-                library=source_context.current_library if source_context is not None else None,
-                on_ambiguity=self._warn_ambiguous_record,
-            )
-        except AmbiguousRecordInfo as exc:
-            self._warn_ambiguous_record(exc)
+        if not field_segments:
             return variable
+        cache = self._field_datatype_cache
+        cache_key = (
+            str(variable.datatype),
+            ".".join(field_segments),
+            str(source_context.current_library or "") if source_context is not None else "",
+        )
+        cached = cache.get(cache_key, _missing)
+        if cached is not _missing:
+            datatype = cast(ScalarDatatype | str | None, cached)
+        else:
+            try:
+                datatype = _resolve_variable_field_datatype(
+                    variable,
+                    field_segments,
+                    self.record_graph,
+                    library=source_context.current_library if source_context is not None else None,
+                    on_ambiguity=self._warn_ambiguous_record,
+                )
+            except AmbiguousRecordInfo as exc:
+                self._warn_ambiguous_record(exc)
+                return variable
+            cache[cache_key] = datatype
         return Variable(
             name=f"{variable.name}.{field_path}",
             datatype=datatype or variable.datatype,
@@ -351,6 +377,53 @@ def _validation_source_metadata(
     return ValidationSourceMetadata(source_var, list(source_context.module_path))
 
 
+_MISSING_MAPPING_DATATYPE = object()
+
+
+def _cached_target_mapping_datatype(
+    self: VariablesAnalyzer,
+    target_name: str,
+    target_variable: Variable,
+) -> tuple[ScalarDatatype | str | None, str | None]:
+    _base_name, field_path = _split_dotted_name(target_name)
+    if not field_path:
+        return target_variable.datatype, None
+    resolver = self.contract_validator.resolve_target_datatype
+    field_text = ".".join(field_path)
+    cache = self._mapping_datatype_cache
+    key = ("field", str(target_variable.datatype), field_text)
+    cached = cache.get(key, _MISSING_MAPPING_DATATYPE)
+    if cached is not _MISSING_MAPPING_DATATYPE:
+        return cast(ScalarDatatype | str | None, cached), field_text
+    resolved = resolver(target_name, target_variable)
+    cache[key] = resolved[0]
+    return resolved[0], field_text
+
+
+def _cached_source_mapping_datatype(
+    self: VariablesAnalyzer,
+    mapping: ParameterMapping,
+    source_variable: Variable,
+) -> tuple[ScalarDatatype | str | None, str | None]:
+    resolver = self.contract_validator.resolve_source_datatype
+    source_name = varname_full(mapping.source)
+    if mapping.source_literal is not None or not source_name:
+        resolved = resolver(mapping, source_variable)
+        return resolved[0], source_name
+    _base_name, field_path = _split_dotted_name(source_name)
+    if not field_path:
+        return source_variable.datatype, source_name
+    field_text = ".".join(field_path)
+    cache = self._mapping_datatype_cache
+    key = ("field", str(source_variable.datatype), field_text)
+    cached = cache.get(key, _MISSING_MAPPING_DATATYPE)
+    if cached is not _MISSING_MAPPING_DATATYPE:
+        return cast(ScalarDatatype | str | None, cached), source_name
+    resolved = resolver(mapping, source_variable)
+    cache[key] = resolved[0]
+    return resolved[0], source_name
+
+
 def _check_param_mapping(
     self: VariablesAnalyzer,
     pm: ParameterMapping,
@@ -383,15 +456,7 @@ def _check_param_mapping(
         src_var = self.root_env.get(source_base) if source_base is not None else None
 
     target_name = varname_full(getattr(pm, "target", None)) or tgt_var.name
-    target_datatype: ScalarDatatype | str | None = None
-    target_field_path: str | None = None
-    resolve_target_datatype = getattr(self.contract_validator, "resolve_target_datatype", None)
-    if callable(resolve_target_datatype):
-        resolved_target = cast(
-            tuple[ScalarDatatype | str | None, str | None],
-            resolve_target_datatype(target_name, tgt_var),
-        )
-        target_datatype, target_field_path = resolved_target
+    target_datatype, target_field_path = _cached_target_mapping_datatype(self, target_name, tgt_var)
     target_issue_var = (
         Variable(name=target_name, datatype=target_datatype)
         if target_field_path and target_datatype is not None
@@ -417,58 +482,55 @@ def _check_param_mapping(
                 )
         return
 
-    current_source_datatype: ScalarDatatype | str | None = None
-    current_source_name: str | None = src_var.name
-    resolve_source_datatype = getattr(self.contract_validator, "resolve_source_datatype", None)
-    if callable(resolve_source_datatype):
-        resolved_source = cast(
-            tuple[ScalarDatatype | str | None, str | None],
-            resolve_source_datatype(pm, src_var),
+    current_source_var = src_var
+    string_issues = []
+    if is_string_datatype(target_issue_var.datatype):
+        current_source_datatype, current_source_name = _cached_source_mapping_datatype(self, pm, src_var)
+        current_source_var = (
+            Variable(
+                name=current_source_name,
+                datatype=src_var.datatype if current_source_datatype is None else current_source_datatype,
+            )
+            if current_source_name is not None
+            and (current_source_name != src_var.name or current_source_datatype not in {None, src_var.datatype})
+            else src_var
         )
-        current_source_datatype, current_source_name = resolved_source
-    current_source_var = (
-        Variable(
-            name=current_source_name,
-            datatype=src_var.datatype if current_source_datatype is None else current_source_datatype,
+        string_issues = self.string_validator.check_string_mapping(target_issue_var, current_source_var, path)
+    min_max_issues = self.min_max_validator.check_min_max_mapping(pm, tgt_var, src_var, path)
+    if string_issues:
+        source_metadata = _source_issue_metadata(self, source_context, source_ref, src_var)
+        validation_metadata = _validation_source_metadata(
+            self,
+            source_context,
+            source_ref,
+            current_source_var,
         )
-        if current_source_name is not None
-        and (current_source_name != src_var.name or current_source_datatype not in {None, src_var.datatype})
-        else src_var
-    )
+        source_issue_var = source_metadata.variable
+        source_display_name = source_metadata.display_name
+        preferred_source_issue_var = source_issue_var or current_source_var
+        if "." in current_source_var.name and (
+            source_issue_var is None
+            or "." not in source_issue_var.name
+            or source_issue_var.datatype_text == src_var.datatype_text
+        ):
+            preferred_source_issue_var = current_source_var
+            source_display_name = current_source_var.name
 
-    source_metadata = _source_issue_metadata(self, source_context, source_ref, src_var)
-    validation_metadata = _validation_source_metadata(
-        self,
-        source_context,
-        source_ref,
-        current_source_var,
-    )
-    source_issue_var = source_metadata.variable
-    source_display_name = source_metadata.display_name
-    preferred_source_issue_var = source_issue_var or current_source_var
-    if "." in current_source_var.name and (
-        source_issue_var is None
-        or "." not in source_issue_var.name
-        or source_issue_var.datatype_text == src_var.datatype_text
-    ):
-        preferred_source_issue_var = current_source_var
-        source_display_name = current_source_var.name
-
-    for issue in self.string_validator.check_string_mapping(target_issue_var, current_source_var, path):
-        self.append_param_mapping_issue(
-            pm,
-            replace(
-                issue,
-                source_variable=preferred_source_issue_var,
-                source_decl_module_path=source_metadata.declaration_path,
-                source_role=source_metadata.role,
-                source_display_name=source_display_name,
-                target_display_name=target_name,
-                validation_source_variable=validation_metadata.variable,
-                validation_source_module_path=validation_metadata.module_path,
-            ),
-        )
-    for issue in self.min_max_validator.check_min_max_mapping(pm, tgt_var, src_var, path):
+        for issue in string_issues:
+            self.append_param_mapping_issue(
+                pm,
+                replace(
+                    issue,
+                    source_variable=preferred_source_issue_var,
+                    source_decl_module_path=source_metadata.declaration_path,
+                    source_role=source_metadata.role,
+                    source_display_name=source_display_name,
+                    target_display_name=target_name,
+                    validation_source_variable=validation_metadata.variable,
+                    validation_source_module_path=validation_metadata.module_path,
+                ),
+            )
+    for issue in min_max_issues:
         self.append_param_mapping_issue(pm, issue)
 
 

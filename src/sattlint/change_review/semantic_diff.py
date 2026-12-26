@@ -10,7 +10,7 @@ comparison uses span-normalized fingerprints.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from enum import StrEnum
@@ -21,7 +21,7 @@ from ._ast_normalize import AstFragment, normalize_ast_value
 from ._code_model import ConnectionModel, GraphObjectModel, ModuleModel, RecordFieldOwner, StatementModel
 from ._project_view import ReviewDefinition
 from .facts import ChangeSemanticContext
-from .loader import VersionSnapshot
+from .loader import VersionSnapshot, version_definitions_by_key
 
 SnippetProvider = Callable[[str | None, str | None, object], str | None]
 
@@ -96,8 +96,6 @@ def _module_semantic_key(module: ModuleModel) -> tuple[object, ...]:
         module.module_path,
         module.kind,
         module.name,
-        module.origin_file,
-        module.origin_library,
         statements,
         module.dependency_keys,
         module.sequence_structure,
@@ -105,10 +103,6 @@ def _module_semantic_key(module: ModuleModel) -> tuple[object, ...]:
         connections,
         module.type_definition,
     )
-
-
-def _canonical_key(path: str) -> tuple[str, ...]:
-    return tuple(identifier_key(segment) for segment in path.split("."))
 
 
 def _canonical_module_path(path: tuple[str, ...]) -> tuple[str, ...]:
@@ -236,8 +230,8 @@ class _DefinitionDiff:
         self._draft = draft
 
     @staticmethod
-    def _index(snapshot: VersionSnapshot) -> dict[tuple[str, ...], ReviewDefinition]:
-        return {_canonical_key(definition.canonical_path): definition for definition in snapshot.definitions}
+    def _index(snapshot: VersionSnapshot) -> Mapping[tuple[str, ...], ReviewDefinition]:
+        return version_definitions_by_key(snapshot)
 
     def changes(self) -> list[ChangeChange]:
         official_by_key = self._index(self._official)
@@ -652,14 +646,18 @@ def _statement_detail(statement: StatementModel, kind: ChangeKind) -> str:
     return "Statement changed"
 
 
+def _canonical_module_map(version: VersionSnapshot) -> dict[tuple[str, ...], ModuleModel]:
+    return {_canonical_module_path(module.module_path): module for module in version.code_model.modules}
+
+
 def _code_source_by_path(
-    official: VersionSnapshot,
-    draft: VersionSnapshot,
+    official_modules: Mapping[tuple[str, ...], ModuleModel],
+    draft_modules: Mapping[tuple[str, ...], ModuleModel],
 ) -> dict[tuple[str, ...], int]:
     mapping: dict[tuple[str, ...], int] = {}
-    for version in (official, draft):
-        for module in version.code_model.modules:
-            mapping[_canonical_module_path(module.module_path)] = module.code_source_id
+    for modules in (official_modules, draft_modules):
+        for key, module in modules.items():
+            mapping[key] = module.code_source_id
     return mapping
 
 
@@ -744,8 +742,8 @@ def _diff_graph_objects(
     return changes
 
 
-def _module_display_paths(version: VersionSnapshot) -> dict[tuple[str, ...], tuple[str, ...]]:
-    return {_canonical_module_path(module.module_path): module.module_path for module in version.code_model.modules}
+def _module_display_paths(modules: Mapping[tuple[str, ...], ModuleModel]) -> dict[tuple[str, ...], tuple[str, ...]]:
+    return {key: module.module_path for key, module in modules.items()}
 
 
 def _connection_literal_text(value: object) -> str:
@@ -779,11 +777,9 @@ def _connection_signature(connection: ConnectionModel) -> tuple[object, ...]:
 
 
 def _diff_connections(
-    official: VersionSnapshot,
-    draft: VersionSnapshot,
+    official_modules: Mapping[tuple[str, ...], ModuleModel],
+    draft_modules: Mapping[tuple[str, ...], ModuleModel],
 ) -> list[ChangeChange]:
-    official_modules = {_canonical_module_path(module.module_path): module for module in official.code_model.modules}
-    draft_modules = {_canonical_module_path(module.module_path): module for module in draft.code_model.modules}
     changes: list[ChangeChange] = []
     for module_key in sorted(set(official_modules) | set(draft_modules)):
         official_module = official_modules.get(module_key)
@@ -854,6 +850,8 @@ def _diff_connections(
 def _diff_calls(
     official: VersionSnapshot,
     draft: VersionSnapshot,
+    official_modules: Mapping[tuple[str, ...], ModuleModel],
+    draft_modules: Mapping[tuple[str, ...], ModuleModel],
 ) -> list[ChangeChange]:
     official_by_module: dict[tuple[str, ...], set[str]] = {}
     for occurrence in official.calls:
@@ -865,9 +863,9 @@ def _diff_calls(
         draft_by_module.setdefault(_canonical_module_path(tuple(occurrence.module_path)), set()).add(
             identifier_key(occurrence.name)
         )
-    display_paths = _module_display_paths(official) | _module_display_paths(draft)
+    display_paths = _module_display_paths(official_modules) | _module_display_paths(draft_modules)
 
-    code_source = _code_source_by_path(official, draft)
+    code_source = _code_source_by_path(official_modules, draft_modules)
     seen_sources: set[int] = set()
     changes: list[ChangeChange] = []
     model_paths = set(display_paths)
@@ -918,22 +916,22 @@ def _dependency_display_name(
 def _diff_dependencies(
     official: VersionSnapshot,
     draft: VersionSnapshot,
+    official_modules: Mapping[tuple[str, ...], ModuleModel],
+    draft_modules: Mapping[tuple[str, ...], ModuleModel],
 ) -> list[ChangeChange]:
     official_keys: dict[tuple[str, ...], frozenset[tuple[str, ...]]] = {
-        _canonical_module_path(module.module_path): module.dependency_keys for module in official.code_model.modules
+        key: module.dependency_keys for key, module in official_modules.items()
     }
     draft_keys: dict[tuple[str, ...], frozenset[tuple[str, ...]]] = {
-        _canonical_module_path(module.module_path): module.dependency_keys for module in draft.code_model.modules
+        key: module.dependency_keys for key, module in draft_modules.items()
     }
-    display_paths = _module_display_paths(official) | _module_display_paths(draft)
+    display_paths = _module_display_paths(official_modules) | _module_display_paths(draft_modules)
     official_names = {
-        _canonical_key(definition.canonical_path): definition.canonical_path for definition in official.definitions
+        key: definition.canonical_path for key, definition in version_definitions_by_key(official).items()
     }
-    draft_names = {
-        _canonical_key(definition.canonical_path): definition.canonical_path for definition in draft.definitions
-    }
+    draft_names = {key: definition.canonical_path for key, definition in version_definitions_by_key(draft).items()}
 
-    code_source = _code_source_by_path(official, draft)
+    code_source = _code_source_by_path(official_modules, draft_modules)
     seen_sources: set[int] = set()
     changes: list[ChangeChange] = []
     for module_key in sorted(set(official_keys) | set(draft_keys)):
@@ -981,8 +979,8 @@ def compute_semantic_diff(
     changes: list[ChangeChange] = _DefinitionDiff(official, draft).changes()
     changes.extend(_diff_record_fields(official, draft))
 
-    official_modules = {_canonical_module_path(module.module_path): module for module in official.code_model.modules}
-    draft_modules = {_canonical_module_path(module.module_path): module for module in draft.code_model.modules}
+    official_modules = _canonical_module_map(official)
+    draft_modules = _canonical_module_map(draft)
     seen_code_sources: set[int] = set()
     seen_graph_types: set[tuple[str, str]] = set()
     official_types = {
@@ -1057,9 +1055,9 @@ def compute_semantic_diff(
             )
         )
 
-    changes.extend(_diff_connections(official, draft))
-    changes.extend(_diff_calls(official, draft))
-    changes.extend(_diff_dependencies(official, draft))
+    changes.extend(_diff_connections(official_modules, draft_modules))
+    changes.extend(_diff_calls(official, draft, official_modules, draft_modules))
+    changes.extend(_diff_dependencies(official, draft, official_modules, draft_modules))
 
     changes.sort(key=lambda change: (change.module_path, change.symbol, change.kind.value))
     return changes

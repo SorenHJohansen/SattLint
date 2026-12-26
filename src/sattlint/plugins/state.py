@@ -89,6 +89,7 @@ def _analyzer_from_mapping(raw: Mapping[str, object]) -> PluginAnalyzerInfo | No
         scope=_text_value(raw.get("scope")) or "per-target",
         version=_text_value(raw.get("version")),
         settings_namespaces=tuple(namespaces),
+        slow=raw.get("slow") is True,
     )
 
 
@@ -101,6 +102,7 @@ def _analyzer_to_dict(analyzer: PluginAnalyzerInfo) -> dict[str, object]:
         "scope": analyzer.scope,
         "version": analyzer.version,
         "settings_namespaces": list(analyzer.settings_namespaces),
+        "slow": analyzer.slow,
     }
 
 

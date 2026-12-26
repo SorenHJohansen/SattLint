@@ -452,7 +452,8 @@ class _PluginsHost(_QueryHost, Protocol):
     ) -> None: ...
     def set_status(self, message: str, level: str = "info") -> None: ...
     def _report_error(self, title: str, message: str) -> None: ...
-    def _persist_project(self) -> bool: ...
+    def _persist_project(self, *, report_errors: bool = True, schedule_prewarm: bool = True) -> bool: ...
+    def _advance_project_generation(self) -> int: ...
     def _refresh_view(self) -> None: ...
     def _refresh_shell_state(self) -> None: ...
     def _call_on_ui(self, callback: Callable[..., object], *args: object, **kwargs: object) -> None: ...
@@ -628,6 +629,7 @@ def _plugins_install_finished(self: _PluginsHost, result: _PluginInstallModalRes
             key = result.outcome.distribution_key
             self._plugins_pending_restart_keys.add(key)
             self._plugins_restart_required = True
+            self._advance_project_generation()
         _plugins_refresh_view(self)
         self._refresh_shell_state()
     cancelled = result.outcome is not None and result.outcome.result.cancelled
@@ -670,6 +672,7 @@ def _plugins_disable_action(self: _PluginsHost) -> None:
             return
         self._plugins_pending_restart_keys.add(selected.distribution_key)
         self._plugins_restart_required = True
+        self._advance_project_generation()
         self.set_status(
             f"{verb}d {selected.distribution}. Restart SattLint before running another analysis.", "success"
         )
@@ -743,6 +746,7 @@ def _plugins_remove_finished(
         self._plugins_pending_restart_keys.add(record.distribution_key)
         self._plugins_pending_removed.append(record)
         self._plugins_restart_required = True
+        self._advance_project_generation()
         if result.state_error:
             self.set_status(
                 f"Removed {record.distribution}, but {result.state_error}. "
@@ -772,7 +776,7 @@ def _plugins_remove_analyzer_keys_from_project(self: _PluginsHost, record: Plugi
     current = list(project.data.get("analyzers", ()))
     project.data["analyzers"] = [key for key in current if key.casefold() not in remove]
     self._analyze_selected_entry_ids.difference_update(remove)
-    if not self._persist_project():
+    if not self._persist_project(schedule_prewarm=False):
         self.set_status("Plugin removed, but the open configuration could not be updated.", "warning")
 
 
@@ -795,7 +799,7 @@ def _plugins_remove_settings_from_project(self: _PluginsHost, record: PluginReco
         cfg_analysis["plugin_settings"] = {
             key: value for key, value in cfg_settings.items() if key.casefold() not in remove
         }
-    if not self._persist_project():
+    if not self._persist_project(schedule_prewarm=False):
         self.set_status("Plugin removed, but plugin settings could not be saved.", "warning")
 
 

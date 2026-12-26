@@ -110,7 +110,10 @@ flowchart LR
 The application layer is the seam shared by both surfaces:
 
 - `application/project.py` exposes project iteration, target loading, library
-  detection, source selection, and parser AST cache refresh.
+  detection, source selection, explicit parser AST cache refresh, and startup
+  cache diagnostics. Headless runs
+  without streaming progress use the shared parser batch, while progress and
+  UI paths keep per-target iteration.
 - `application/analyze.py` exposes the public analysis actions.
 - `application/checks.py` owns a run: analyzer selection, self-check, target
   iteration, per-run analyzers, cancellation, and run persistence.
@@ -135,7 +138,7 @@ The application layer is the seam shared by both surfaces:
 ## Analyzer contract
 
 An analyzer is a `run(context) -> Report` callable described by `AnalyzerSpec`:
-key, name, description, category, scope, enabled, contributes, default
+key, name, description, category, scope, slow, enabled, contributes, default
 severity, version, and the kind keys it can emit. The registry in
 `src/sattlint/analyzers/registry/` builds the catalog once from the built-in
 spec templates plus the analyzers discovered from installed
@@ -148,11 +151,15 @@ variable-analysis foundation, module-code index, and named shared artifacts, so
 work derived from the parsed project is built once and reused across built-in
 and plugin analyzers.
 
-Selection is exact: the analyzers that run are the ones selected. Execution
-order is the declared order, except that the `variables` and `datatype-fields`
-pair is kept adjacent so the second pass can reuse the first one's work. That
-grouping is a performance detail; every analyzer can run standalone, no
-analyzer reads another analyzer's report, and there is no `requires` contract.
+Selection is exact: the analyzers that run are the ones selected. The slow
+marker is advisory and does not affect selection or report cache keys.
+Execution order is the declared order, except that the `variables`,
+`datatype-fields`, and `same-cycle` group runs together in producer order with
+`variables` first, so the two consumer passes reuse the variable analysis
+foundation and published dependency facts. That grouping is a performance
+detail; every analyzer can run
+standalone, no analyzer reads another analyzer's report, and there is no
+`requires` contract.
 
 `Report` exposes an `issues` sequence and a `summary()` string. Issues satisfy
 the typed `ReportIssue` protocol:
@@ -193,16 +200,21 @@ count.
 ## Project, cache, runs, and review boundaries
 
 - `project/` owns `.slproj` I/O, target scanning, parser binding, loading
-  orchestration, and conversion of the parser project into `ProjectGraph`. It
+  orchestration, shared parser load sessions, discovery-plan manifest inputs,
+  and attaching the loaded parser project to SattLint's analysis state. It
   never runs analyzers.
-- `models/` owns `ProjectGraph` and the grouped load state:
-  `LoadTimings` (stage and graphics durations), `LoadDiagnostics` (missing
-  names, warnings, typed failures, unavailable libraries, suppressed and root
-  diagnostics), and `CacheProvenance` (cache key, manifest files, whether the
-  graph came from cache).
+- `models/` owns `ProjectGraph` (the SattLint analysis state beside the parser
+  project), `ProjectView` (derived views over the parser project), and the
+  grouped load state: `LoadTimings` (stage and graphics durations),
+  `LoadDiagnostics` (missing names, warnings, typed failures, unavailable
+  libraries, suppressed and root diagnostics), and `CacheProvenance` (cache
+  key, manifest files, whether the load came from cache).
 - `cache/` owns the analysis report cache, its keys, manifests, signatures, and
   pruning; the parser owns per-file parsed ASTs. It reads and writes bytes,
-  never text.
+  never text. Report payloads store a compact manifest digest instead of a
+  second manifest copy, while the signed manifest stays minified JSON with
+  sorted keys. The loaded manifest snapshot, not a recapture, seeds the target
+  run and refuses a save once the recorded file proof moved.
 - `runs/` owns run records, sidecars, schema handling, pruning, and the
   checked-in baseline. It imports the finding model for serialization but does
   not import the analysis pipeline.
@@ -225,7 +237,7 @@ SattLint owns:
 
 - parser binding from configuration;
 - translation of parser diagnostics into SattLint policy;
-- conversion of parser facts into `ProjectGraph`;
+- attachment of the loaded parser project and SattLint analysis state;
 - graphics attachment, workspace asset verification, and notice wording;
 - analyzers, reporting, run history, and presentation.
 
@@ -233,30 +245,31 @@ SattLint owns:
 symbols. This keeps an import boundary that tests can verify and makes a parser
 upgrade a deliberate, reviewable change.
 
-## Project graph and parser semantic view
+## Project state and parser semantic view
 
-Two related structures represent a loaded project:
+The parser's `SattLineProject` and `ProjectIndex` are the primary loaded model:
 
-**`ProjectGraph`** is the analysis index. It holds:
+**`SattLineProject`** owns the loaded programs, ASTs, dependency declarations,
+source snapshots, and the `ProjectIndex`. **`ProjectIndex`** is the parser's
+query facade over the loaded project. It holds canonical definitions,
+references, calls, scopes, record layouts, module trees, and contracts.
 
-- parsed base pictures by name;
-- root origins and source files;
-- module-type and datatype definitions keyed by library, name, and file;
-- library and source dependencies;
+**`ProjectGraph`** carries only SattLint's analysis state beside that project:
+
+- `project`, the loaded `SattLineProject`;
 - `diagnostics`, a `LoadDiagnostics` value with missing names, warnings, typed
   failures, unavailable libraries, and suppressed and root parser diagnostics;
 - `cache_provenance`, a `CacheProvenance` value with the cache key and manifest
   files;
 - `timings`, a `LoadTimings` value with per-stage, per-program, and graphics
   durations;
-- graphics attachments;
-- the live parser project when the load kept it, excluded from pickled state.
+- graphics attachments, instrumentation counters, and stage timings.
 
-**`ProjectIndex`** is the parser's query facade over the loaded project. It
-holds canonical definitions, references, calls, scopes, record layouts, module
-trees, and contracts. SattLint keeps only an analyzer-facing adapter and the
-access graph it records during analysis; it does not keep a second semantic
-snapshot.
+**`ProjectView`** is a small adapter that derives source files, origins,
+dependencies, loaded definitions, and the analyzer-facing base-picture view
+from the parser project on demand. It stores no second registry or definition
+map. SattLint keeps only the analyzer-facing resolution adapter and the access
+graph it records during analysis; it does not keep a second semantic snapshot.
 
 See [Project loading](project-loading.md) and
 [Resolution and semantics](resolution-and-semantics.md).

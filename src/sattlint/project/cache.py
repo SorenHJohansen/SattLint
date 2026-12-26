@@ -63,6 +63,24 @@ def graph_analysis_cache_metadata(graph: ProjectGraph) -> tuple[str, frozenset[P
     return cache_key, manifest_files
 
 
+def graph_analysis_manifest_snapshot(graph: ProjectGraph) -> cache_module.ManifestSnapshot | None:
+    """The file proof captured while *graph* loaded, when one was recorded."""
+    return graph.cache_provenance.analysis_manifest_snapshot
+
+
+def seed_manifest_snapshot_cache(
+    graph: ProjectGraph,
+    snapshot_cache: ManifestSnapshotCache,
+) -> None:
+    """Seed one target's run snapshot cache from the load-time manifest proof."""
+    snapshot = graph_analysis_manifest_snapshot(graph)
+    if snapshot is None:
+        return
+    manifest_files = graph.cache_provenance.analysis_manifest_files
+    if manifest_files:
+        snapshot_cache.seed(manifest_files, snapshot)
+
+
 class ManifestSnapshotCache:
     """One captured snapshot per target, proven again before every save.
 
@@ -80,12 +98,16 @@ class ManifestSnapshotCache:
         key = frozenset(files)
         if key in self._snapshots:
             existing = self._snapshots[key]
-            if existing is not None and cache_module.manifest_snapshot_still_current(existing):
+            if existing is not None and cache_module.manifest_snapshot_matches_sources(existing):
                 return existing
             return None
         captured = cache_module.capture_manifest_snapshot(key)
         self._snapshots[key] = captured
         return captured
+
+    def seed(self, files: Iterable[Path], snapshot: cache_module.ManifestSnapshot) -> None:
+        """Use the load-time proof as this target's manifest snapshot."""
+        self._snapshots[frozenset(files)] = snapshot
 
 
 def _load_current_report(report_cache: AnalysisReportCache, cache_key: str) -> Mapping[str, object] | None:

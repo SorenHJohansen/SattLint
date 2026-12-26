@@ -37,7 +37,7 @@ from ...core.call_signatures import resolve_call_signature
 from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ..framework import Issue
-from ._dataflow_common import PendingWrite, StateMap
+from ._dataflow_common import StateMap
 from ._dataflow_scope_support import DataflowScopeSupportMixin
 
 if TYPE_CHECKING:
@@ -437,25 +437,46 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
 
         return _StepStates(guard=guard_state, after_exit=current_state)
 
+    def _scope_external_keys(self: DataflowAnalyzer, context: ScopeContext) -> frozenset[tuple[str, ...]]:
+        cached = self._external_scope_keys_cache.get(context)
+        if cached is not None:
+            return cached
+        external_keys: set[tuple[str, ...]] = set()
+        mappings = context.param_mappings
+        for name in context.moduleparameter_keys | mappings.keys():
+            mapping = mappings.get(name)
+            if mapping is None:
+                variable = context.env.get(name)
+                if variable is None or variable.const:
+                    continue
+                external_keys.add(self._state_key(context.module_path, variable.name, ""))
+                continue
+            variable, field_path, decl_path, _ = mapping
+            if variable.const:
+                continue
+            external_keys.add(self._state_key(decl_path, variable.name, field_path))
+        external_keys.update(self._mapped_source_keys_for_scope(context))
+        keys = frozenset(external_keys)
+        self._external_scope_keys_cache[context] = keys
+        return keys
+
+    def _external_scan_keys(self: DataflowAnalyzer, context: ScopeContext) -> frozenset[tuple[str, ...]]:
+        cached = self._external_scan_keys_cache.get(context)
+        if cached is not None:
+            return cached
+        keys = self._scope_external_keys(context)
+        if context.parent_context is not None:
+            keys = keys | self._external_scan_keys(context.parent_context)
+        self._external_scan_keys_cache[context] = keys
+        return keys
+
     def _external_scan_state(self: DataflowAnalyzer, context: ScopeContext, state: StateMap) -> StateMap:
         # A parameter written by code outside this scope can change between scans, so
         # every non-constant parameter in the scope chain loses its tracked value,
         # along with the sources its submodules map in. They are collected first and
         # dropped in one pass: testing them one by one scanned the whole state once
         # per key.
-        external_keys: set[tuple[str, ...]] = set()
-        scope: ScopeContext | None = context
-        while scope is not None:
-            for name in scope.moduleparameter_keys | scope.param_mappings.keys():
-                variable, _, _, _ = scope.resolve_variable(name)
-                if variable is None or variable.const:
-                    continue
-                resolved = self._resolve_ref(VarRef(name=name), scope)
-                if resolved is not None:  # pragma: no branch - the same scope resolved the variable
-                    external_keys.add(resolved.symbol_key)
-            external_keys.update(scope.submodule_mapped_source_keys)
-            scope = scope.parent_context
-        return self._invalidate_symbols(state, external_keys)
+        return self._invalidate_symbols(state, self._external_scan_keys(context))
 
     def _active_write_roots(
         self: DataflowAnalyzer, statements: SequenceABC[CodeItem], context: ScopeContext
@@ -563,9 +584,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
 
             assumed_true_state = self._assume(condition, True, fallthrough_state, context, module_path)
             if condition_value is None:
-                self._conditional_entry_writes.append(
-                    {value for value in fallthrough_state.values() if isinstance(value, PendingWrite)}
-                )
+                self._conditional_entry_writes.append(self._pending_writes(fallthrough_state))
             self._push_site(f"{branch_label}:BRANCH:{index}")
             try:
                 branch_state = self._analyze_block(statements or [], context, module_path, assumed_true_state)
@@ -609,9 +628,7 @@ class _DataflowTraversalMixin(DataflowScopeSupportMixin, Protocol):
             fallthrough_state = self._assume(condition, False, fallthrough_state, context, module_path)
 
         if else_block is not None:
-            self._conditional_entry_writes.append(
-                {value for value in fallthrough_state.values() if isinstance(value, PendingWrite)}
-            )
+            self._conditional_entry_writes.append(self._pending_writes(fallthrough_state))
             self._push_site("ELSE:BRANCH")
             try:
                 reachable_states.append(self._analyze_block(else_block or [], context, module_path, fallthrough_state))

@@ -1,3 +1,4 @@
+# pyright: reportPrivateUsage=false
 """Output-binding helpers for variable analysis."""
 
 from __future__ import annotations
@@ -7,7 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from sattlint.parser_api import Variable, VarRef
 
-from ...core.call_signatures import resolve_call_signature
+from ...core.call_signatures import CallSignature, resolve_call_signature
 from ...resolution import ScopeContext
 from ...utils.casefolding import identifier_key
 from ._variables_mapping_refs import ordered_alias_links
@@ -29,6 +30,9 @@ def _record_status_bindings(
     fn_name: str,
     args: Sequence[object],
     context: ScopeContext,
+    *,
+    signature: CallSignature | None = None,
+    signature_resolved: bool = False,
 ) -> None:
     """Remember variables written by a builtin status channel.
 
@@ -36,7 +40,8 @@ def _record_status_bindings(
     recognised so they are not re-reported as ordinary never-read or
     write-without-effect variables.
     """
-    signature = resolve_call_signature(fn_name)
+    if not signature_resolved:
+        signature = resolve_call_signature(fn_name)
     if signature is None:
         return
 
@@ -54,7 +59,11 @@ def _record_status_bindings(
 def _propagate_status_bindings(self: VariablesAnalyzer) -> None:
     if not self.status_channel_variable_ids:
         return
-    for source_var, target_var, _mapping_name in ordered_alias_links(self.alias_links):
+    ordered_links = getattr(self, "_ordered_alias_link_cache", None)
+    if ordered_links is None:
+        ordered_links = tuple(ordered_alias_links(self.alias_links))
+        self._ordered_alias_link_cache = ordered_links
+    for source_var, target_var, _mapping_name in ordered_links:
         if id(target_var) in self.status_channel_variable_ids:
             self.status_channel_variable_ids.add(id(source_var))
 
@@ -81,8 +90,12 @@ def _record_ignorable_output_bindings(
     fn_name: str,
     args: Sequence[object],
     context: ScopeContext,
+    *,
+    signature: CallSignature | None = None,
+    signature_resolved: bool = False,
 ) -> None:
-    signature = resolve_call_signature(fn_name)
+    if not signature_resolved:
+        signature = resolve_call_signature(fn_name)
     if signature is None:
         return
 
@@ -127,8 +140,18 @@ class VariablesOutputBindingMixin(Protocol):
         fn_name: str,
         args: Sequence[object],
         context: ScopeContext,
+        *,
+        signature: CallSignature | None = None,
+        signature_resolved: bool = False,
     ) -> None:
-        _record_status_bindings(self, fn_name, args, context)
+        _record_status_bindings(
+            self,
+            fn_name,
+            args,
+            context,
+            signature=signature,
+            signature_resolved=signature_resolved,
+        )
 
     def _propagate_status_bindings(self: VariablesAnalyzer) -> None:
         _propagate_status_bindings(self)
@@ -149,8 +172,18 @@ class VariablesOutputBindingMixin(Protocol):
         fn_name: str,
         args: Sequence[object],
         context: ScopeContext,
+        *,
+        signature: CallSignature | None = None,
+        signature_resolved: bool = False,
     ) -> None:
-        _record_ignorable_output_bindings(self, fn_name, args, context)
+        _record_ignorable_output_bindings(
+            self,
+            fn_name,
+            args,
+            context,
+            signature=signature,
+            signature_resolved=signature_resolved,
+        )
 
     def _has_ignorable_output_binding(self: VariablesAnalyzer, variable: Variable) -> bool:
         return _has_ignorable_output_binding(self, variable)

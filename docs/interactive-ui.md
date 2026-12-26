@@ -14,7 +14,19 @@ the same application layer, so they produce the same findings and run records.
 
 If the managed configuration folder holds exactly one saved `.slproj`, the shell
 opens that configuration automatically at startup. Otherwise it starts with no
-configuration loaded.
+configuration loaded. Opening a configuration renders the shell immediately,
+never waits on a parser AST cache refresh, and leaves project loading to the
+actions that need it. A valid report cache is reused without loading the parser
+project. When selected analyzer reports are missing or stale, the shell probes
+for it off the UI thread and warms the reports in a background child-process
+job with status and Run log progress while staying interactive. Opening and
+configuration changes cancel stale prewarm work; successful configuration
+saves, including target and analyzer changes, schedule a fresh probe, and a
+completed manual parser AST cache refresh (`Refresh AST cache`) schedules a
+report-cache probe too. Plugin changes that require restart do not start new
+prewarm work. Starting analysis or a manual refresh waits for any active
+prewarm to stop first. The **Refresh AST cache** action lives in Configuration
+Settings.
 
 - **Open Configuration** opens an existing `.slproj` from the managed folder. When the folder holds exactly one saved configuration, it opens directly instead of showing the picker. It is disabled while the managed folder has no saved configuration.
 - **New Configuration** creates a `.slproj` in the managed configuration folder. Enter only the name; the folder and `.slproj` suffix are fixed.
@@ -103,10 +115,11 @@ The Analyze view lists the selectable analyzers from the registry.
 - The configuration's `analyzers` list is preselected when a configuration is
   opened. An empty list selects nothing, and a newly created configuration opens
   with no analyzer selected.
-- Each list entry shows the analyzer's name. Selecting or highlighting one
-  shows its name, key, category, description, and what it finds in the read-only
-  detail area above the Run log. The detail area scrolls when the text is longer
-  than the pane.
+- Each list entry shows the analyzer's name, with a `(slow)` marker on slow
+  analyzers. Selecting or highlighting one shows its name, key, category, scope,
+  description, and what it finds in the read-only detail area above the Run log.
+  A slow analyzer also shows `Slow: yes`. The detail area scrolls when the text
+  is longer than the pane.
 - Changing the selection saves it to the open configuration immediately.
   **Select all** selects every analyzer. **Clear all** clears only the
   selection and returns the detail area to its placeholder. Neither action
@@ -239,9 +252,11 @@ Numeric settings open a small popup over the current view. The popup accepts a
 whole number and closes on Cancel without changing the stored value. The token
 list is entered as comma-separated text and must not be empty.
 
-Directory and target changes are saved back to the project file. Opening a
-project refreshes the parser's per-file AST cache by loading each target
-through the parser.
+Directory and target changes are saved back to the project file. **Refresh AST
+cache** explicitly loads each configured target through the parser so its
+per-file AST cache is validated against the source bytes and stale files are
+reparsed. Opening a configuration renders the shell immediately and never runs
+this refresh automatically.
 
 The view does not rewrite the user configuration. Application settings belong to
 App Settings.
@@ -355,6 +370,6 @@ listed as removable plugins.
   and analysis children cannot use inconsistent plugin registries. Removed
   plugins remain visible as Restart required until the application restarts.
 - The Analyze view labels each analyzer as Built-in analyzer or
-  `Plugin (<distribution> <version>)` and shows its scope. A plugin analyzer
-  that belongs to a disabled or failed plugin is reported by name in the
-  unknown-analyzer error.
+  `Plugin (<distribution> <version>)` and shows its scope and slow marker. A
+  plugin analyzer that belongs to a disabled or failed plugin is reported by
+  name in the unknown-analyzer error.

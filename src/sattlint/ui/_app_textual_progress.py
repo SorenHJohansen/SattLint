@@ -434,22 +434,28 @@ def _duration_model_from_summaries(
     )
 
 
-def _refresh_analysis_duration_model(self: _ProgressHost) -> None:
-    """Rebuild the prior-duration model for the open project and selection.
+def _load_analysis_duration_model(
+    project_path: str,
+    selected_keys: Sequence[str],
+) -> _DurationModel | None:
+    """Load prior run durations without touching UI state.
 
-    Called when a project opens and after a run finishes. Reads only the small
-    summary sidecars, so it stays synchronous; the model is dropped when no
-    project or no analyzer is selected.
+    Runs on a background thread during project open; the UI applies the result
+    only when its project generation token is still current.
     """
-    project_path = "" if self._project_path is None else str(self._project_path)
-    selected_keys = self._selected_analyzer_keys()
     if not project_path or not selected_keys:
-        self._analysis_duration_model = None
-        return
-    self._analysis_duration_model = _duration_model_from_summaries(
+        return None
+    return _duration_model_from_summaries(
         list_runs(project_path=project_path),
         selected_keys,
     )
+
+
+def _refresh_analysis_duration_model(self: _ProgressHost) -> None:
+    """Rebuild the prior-duration model for the open project and selection."""
+    project_path = "" if self._project_path is None else str(self._project_path)
+    selected_keys = self._selected_analyzer_keys()
+    self._analysis_duration_model = _load_analysis_duration_model(project_path, selected_keys)
 
 
 def _analysis_phase_text(state: _AnalysisProgressState) -> str:

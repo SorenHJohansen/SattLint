@@ -21,6 +21,8 @@ from sattlint.config.io import _merged_effective_config
 from sattlint.config.types import AnalysisConfigOverride, ConfigDict, ConfigOverrideDict
 from sattlint.models.load_diagnostics import LoadDiagnostics
 from sattlint.models.project_graph import ProjectGraph
+from sattlint.models.project_view import ProjectView
+from sattlint.parser_api import SattLineProgram, SattLineProject
 from sattlint.reporting.icf_report import ICFEntry, ICFValidationIssue, ICFValidationReport
 
 _DEFAULT_TARGETS = ["ProgramA", "ProgramB", "ProgramC", "AlphaUnitA", "AlphaUnitB", "Program", "Missing"]
@@ -108,10 +110,11 @@ def _patch_icf_inputs(
 
 
 def _patch_merge(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _merge(base_picture: BasePicture, _graph: ProjectGraph) -> BasePicture:
+    def _identity(self: ProjectView, base_picture: BasePicture) -> BasePicture:
+        del self
         return base_picture
 
-    monkeypatch.setattr(analyzer_module, "merge_project_basepicture", _merge)
+    monkeypatch.setattr(ProjectView, "analysis_basepicture", _identity)
 
 
 def _patch_validation(
@@ -631,9 +634,16 @@ def test_loaded_graph_moduletypes_reach_validation(monkeypatch: pytest.MonkeyPat
 
     def _graph_loader(cfg: ConfigDict, program_name: str) -> tuple[BasePicture, ProjectGraph]:
         del cfg
-        graph = ProjectGraph(ast_by_name={program_name: picture})
-        graph.index_from_basepic(picture, program_name=program_name)
-        return picture, graph
+        project = SattLineProject.from_programs(
+            {
+                program_name: SattLineProgram(
+                    name=program_name,
+                    code=picture,
+                    source_path=Path("ProgramA.s"),
+                )
+            }
+        )
+        return picture, ProjectGraph(project=project)
 
     seen_moduletypes: list[list[ModuleTypeDef]] = []
 
@@ -658,7 +668,8 @@ def test_loaded_graph_moduletypes_reach_validation(monkeypatch: pytest.MonkeyPat
         program_ast_loader=_graph_loader,
     )
 
-    assert seen_moduletypes == [[moduletype]]
+    assert [[item.name for item in seen] for seen in seen_moduletypes] == [["TankType"]]
+    assert seen_moduletypes[0][0].origin_file == "ProgramA.s"
 
 
 def test_icf_is_registered_and_selectable() -> None:

@@ -16,6 +16,7 @@ from sattlint.parser_api import (
     ModuleTypeDef,
     ModuleTypeInstance,
     RecordGraph,
+    RecordType,
     ScalarDatatype,
     SingleModule,
     SourceSpan,
@@ -51,6 +52,7 @@ from ...resolution import (
     expand_leaf_paths_for,
     resolve_record_type,
 )
+from ...resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ...utils.casefolding import identifier_key
 from ._datatype_leaf_index import LeafPathIndex
 from ._variable_module_issue_scan import collect_issues_from_module
@@ -87,17 +89,17 @@ def _default_resolve_moduletype_def_strict(
     source_dependencies: object | None = None,
     respect_privacy: bool = True,
 ) -> ModuleTypeDef:
-    del unavailable_libraries, moduletype_index, library_dependencies, source_dependencies, respect_privacy
-    from ...resolution import SemanticSession  # noqa: PLC0415
-
-    result = SemanticSession(base_picture).resolve_moduletype(
+    return _resolve_moduletype_def_strict(
+        base_picture,
         moduletype_name,
         current_library=current_library,
         current_file=current_file,
+        unavailable_libraries=unavailable_libraries,
+        moduletype_index=moduletype_index,
+        library_dependencies=library_dependencies,
+        source_dependencies=source_dependencies,
+        respect_privacy=respect_privacy,
     )
-    if result.moduletype is None:
-        raise ValueError(result.outcome.detail or f"Unknown moduletype {moduletype_name!r}")
-    return result.moduletype
 
 
 resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
@@ -272,6 +274,7 @@ def _build_moduletype_variable_access_summaries(  # noqa: PLR0915
         target_contexts_by_variable.setdefault(variable_id, contexts)
 
     summaries: dict[tuple[tuple[str, ...], int], _RootVariableAccessSummary] = {}
+    template_by_variable: dict[int, _RootVariableAccessSummary] = {}
     variables: dict[int, Variable] = {}
     for path_key, events in _iter_access_graph_by_path_items(self):
         # The local variable sits immediately after its module-instance path.
@@ -294,13 +297,14 @@ def _build_moduletype_variable_access_summaries(  # noqa: PLR0915
                 target_contexts = target_contexts_by_variable[variable_id]
             else:
                 target_contexts = [context_key]
+            template = template_by_variable.get(variable_id)
+            if template is None:
+                template = _RootVariableAccessSummary()
+                template_by_variable[variable_id] = template
+            for event in matching:
+                _record_access_event(template, event, label_start=split)
             for target_context in target_contexts:
-                summary = summaries.setdefault(
-                    (target_context, variable_id),
-                    _RootVariableAccessSummary(),
-                )
-                for event in matching:
-                    _record_access_event(summary, event, label_start=split)
+                summaries[(target_context, variable_id)] = template
             break
 
     return [
@@ -376,6 +380,84 @@ def _find_datatype_state(
     return None
 
 
+type _NestedDatatypeStep = tuple[str, str | None, str]
+type _RecordTypeCache = tuple[object, dict[tuple[str, str], RecordType | None]]
+type _NestedStepsCache = tuple[object, dict[tuple[str, str, tuple[str, ...]], tuple[_NestedDatatypeStep, ...]]]
+
+
+def _resolve_record_type_cached(
+    self: VariablesAnalyzer,
+    record_graph: object,
+    type_name: str,
+    library: str | None,
+) -> RecordType | None:
+    cache: _RecordTypeCache | None = cast(_RecordTypeCache | None, getattr(self, "_datatype_record_type_cache", None))
+    if cache is None or cache[0] is not record_graph:
+        cache = (record_graph, {})
+        self._datatype_record_type_cache = cache
+    key = (identifier_key(type_name), identifier_key(library or ""))
+    entries = cache[1]
+    if key in entries:
+        return entries[key]
+    resolved = cast(
+        RecordType | None,
+        resolve_record_type(
+            record_graph,
+            type_name,
+            library=library,
+            on_ambiguity=self._warn_ambiguous_record,
+        ),
+    )
+    entries[key] = resolved
+    return resolved
+
+
+def _nested_datatype_steps(
+    self: VariablesAnalyzer,
+    record_graph: object,
+    datatype: ScalarDatatype | str,
+    segments: list[str],
+    library: str | None,
+) -> tuple[_NestedDatatypeStep, ...]:
+    cache: _NestedStepsCache | None = cast(
+        _NestedStepsCache | None, getattr(self, "_datatype_nested_steps_cache", None)
+    )
+    if cache is None or cache[0] is not record_graph:
+        cache = (record_graph, {})
+        self._datatype_nested_steps_cache = cache
+    key = (
+        identifier_key(str(datatype)),
+        identifier_key(library or ""),
+        tuple(identifier_key(segment) for segment in segments),
+    )
+    entries = cache[1]
+    cached = entries.get(key)
+    if cached is not None:
+        return cached
+
+    steps: list[_NestedDatatypeStep] = []
+    current_type: ScalarDatatype | str = datatype
+    current_library = library
+    for index, segment in enumerate(segments):
+        if isinstance(current_type, ScalarDatatype):
+            break
+        record_type = _resolve_record_type_cached(self, record_graph, str(current_type), current_library)
+        if record_type is None:
+            break
+        field_def = record_type.field(segment)
+        if field_def is None:
+            break
+        current_type = field_def.datatype
+        current_library = record_type.owner.library
+        if isinstance(current_type, ScalarDatatype):
+            break
+        remaining_path = ".".join(segments[index + 1 :])
+        steps.append((str(current_type), current_library, remaining_path))
+    result = tuple(steps)
+    entries[key] = result
+    return result
+
+
 def _record_nested_datatype_access(
     self: VariablesAnalyzer,
     datatype_state: dict[_DatatypeStateKey, _DatatypeDefinitionState],
@@ -391,43 +473,25 @@ def _record_nested_datatype_access(
     segments = [segment for segment in field_path.split(".") if segment]
     if not segments:
         return
+    record_graph = getattr(self, "record_graph", None) or getattr(self, "type_graph", None)
+    if record_graph is None:
+        return
 
-    current_type: ScalarDatatype | str = variable.datatype
-    for index, segment in enumerate(segments):
-        if isinstance(current_type, ScalarDatatype):
-            return
-
-        record_graph = getattr(self, "record_graph", None) or getattr(self, "type_graph", None)
-        if record_graph is None:
-            return
-        record_type = resolve_record_type(
-            record_graph,
-            str(current_type),
-            library=library,
-            on_ambiguity=self._warn_ambiguous_record,
-        )
-        if record_type is None:
-            return
-
-        field_def = record_type.field(segment)
-        if field_def is None:
-            return
-
-        current_type = field_def.datatype
-        library = record_type.owner.library
-        if isinstance(current_type, ScalarDatatype):
-            return
-
+    for datatype_name, nested_library, remaining_path in _nested_datatype_steps(
+        self,
+        record_graph,
+        variable.datatype,
+        segments,
+        library,
+    ):
         state = _find_datatype_state(
             datatype_state,
-            str(current_type),
-            library,
+            datatype_name,
+            nested_library,
             on_ambiguity=self._warn_ambiguous_record,
         )
         if state is None:
             continue
-
-        remaining_path = ".".join(segments[index + 1 :])
         if remaining_path:
             state.accessed_prefixes.add(identifier_key(remaining_path))
         else:
@@ -630,12 +694,7 @@ def _is_const_field(
         record_graph = getattr(self, "record_graph", None) or getattr(self, "type_graph", None)
         if record_graph is None:
             return False
-        record = resolve_record_type(
-            record_graph,
-            str(datatype),
-            library=library,
-            on_ambiguity=self._warn_ambiguous_record,
-        )
+        record = _resolve_record_type_cached(self, record_graph, str(datatype), library)
         definition = record.field(segment) if record is not None else None
         if record is None or definition is None:
             return False
@@ -1137,6 +1196,8 @@ def _collect_issues_from_module(
 class VariablesIssueCollectionMixin(Protocol):
     #: Access summaries per root variable, rebuilt when the access graph changes.
     _root_variable_access_summary_cache: dict[str, _RootVariableAccessSummary]
+    _datatype_record_type_cache: _RecordTypeCache | None = None
+    _datatype_nested_steps_cache: _NestedStepsCache | None = None
 
     def _add_field_usage_asymmetry_issues(
         self: VariablesAnalyzer,

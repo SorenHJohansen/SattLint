@@ -10,6 +10,7 @@ back to the full path and produce the same result a cold run would.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import replace
@@ -21,6 +22,7 @@ import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef, ModuleTypeInstance
 from sattline_parser.project import LoadValidation
 
+from sattlint import cache as cache_module
 from sattlint.analyzers.framework import Issue
 from sattlint.analyzers.registry import get_registry_analyzer_spec
 from sattlint.analyzers.shared.instance_paths import scoped_analysis_basepicture
@@ -210,19 +212,17 @@ def load_spy(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         binding: ParserProjectBinding,
         target_name: str,
         *,
-        lib_names: dict[str, str],
         validate: LoadValidation = LoadValidation.INVOKED,
-        index_program_view: bool = True,
         extra_roots: Sequence[str] = (),
+        reverse_consumers: Sequence[str] = (),
     ) -> project_loading_module.ProjectGraph:
         loaded.append(target_name)
         return real_load(
             binding,
             target_name,
-            lib_names=lib_names,
             validate=validate,
-            index_program_view=index_program_view,
             extra_roots=extra_roots,
+            reverse_consumers=reverse_consumers,
         )
 
     monkeypatch.setattr(project_loading_module, "_load_parser_graph", spy)
@@ -601,9 +601,9 @@ def test_an_older_saved_report_is_rebuilt_once_and_then_reused(
     cached_report.issues = [
         replace(issue, module_path=["BasePicture", "TypeDef:Worker"]) for issue in cached_report.issues
     ]
-    files = payload["files"]
-    assert is_str_keyed_dict(files)
-    report_cache.save(cache_key, report=cached_report, files=[Path(str(path)) for path in files])
+    manifest = cache_module._load_manifest_payload(report_cache._manifest_path(cache_key), cache_key=cache_key)
+    assert manifest is not None
+    report_cache.save(cache_key, report=cached_report, files=[Path(path) for path in manifest])
 
     execute_spy.clear()
     rebuilt = _run(cfg, keys=("variables", "moduletype-usage"))
@@ -645,12 +645,12 @@ def test_a_presented_report_with_an_unresolvable_typedef_is_reused(
     cached_report.issues = [
         replace(issue, module_path=["BasePicture", "TypeDef:Worker"]) for issue in cached_report.issues
     ]
-    files = payload["files"]
-    assert is_str_keyed_dict(files)
+    manifest = cache_module._load_manifest_payload(report_cache._manifest_path(cache_key), cache_key=cache_key)
+    assert manifest is not None
     report_cache.save(
         cache_key,
         report=cached_report,
-        files=[Path(str(path)) for path in files],
+        files=[Path(path) for path in manifest],
         presented=True,
     )
 
@@ -761,3 +761,29 @@ def test_a_report_needing_a_rewrite_is_detected_in_any_case() -> None:
     )
 
     assert checks_execution._report_needs_instance_path_rewrite(report) is True
+
+
+def test_a_same_size_restored_mtime_edit_invalidates_the_warm_probe(
+    project: tuple[ConfigDict, Path],
+    load_spy: list[str],
+    execute_spy: list[str],
+) -> None:
+    cfg, libs = project
+    cold = _run(cfg)
+    target = libs / "TargetB.s"
+    original = target.stat()
+
+    # Change the literal to the same byte length and restore the exact
+    # modification instant: only the content proof catches the edit.
+    _write_target(libs, "TargetB", value=43)
+    assert target.stat().st_size == original.st_size
+    os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert target.stat().st_mtime_ns == original.st_mtime_ns
+
+    load_spy.clear()
+    execute_spy.clear()
+    warm = _run(cfg)
+
+    assert load_spy == ["TargetB"]
+    assert execute_spy == ["TargetB"]
+    assert _snapshot(warm)["TargetB"] != _snapshot(cold)["TargetB"]

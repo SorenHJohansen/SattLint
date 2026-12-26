@@ -240,6 +240,13 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
     _add_output_args(parser, formats=("json", "ndjson", "sarif", "text"))
 
 
+def _build_prewarm_parser(subparsers: _SubParserAction) -> None:
+    parser = subparsers.add_parser("prewarm", help=argparse.SUPPRESS)
+    _add_project_arg(parser)
+    parser.add_argument("--analyzer", action="append", default=[], metavar="KEY")
+    parser.add_argument("--quiet", action="store_true")
+
+
 def _build_review_parser(subparsers: _SubParserAction) -> None:
     parser = subparsers.add_parser(
         "review",
@@ -512,6 +519,7 @@ def build_cli_parser(*, version: str = __version__) -> argparse.ArgumentParser:
     _build_project_parser(subparsers)
     _build_analyzers_parser(subparsers)
     _build_analyze_parser(subparsers)
+    _build_prewarm_parser(subparsers)
     _build_inspect_parser(subparsers)
     _build_review_parser(subparsers)
     _build_findings_parser(subparsers)
@@ -528,6 +536,7 @@ def _handlers() -> dict[str, AppCommandFn]:
         "project": _dispatch_project,
         "analyzers": _dispatch_analyzers,
         "analyze": commands.command_analyze,
+        "prewarm": commands.command_prewarm,
         "inspect": commands.command_inspect,
         "review": commands.command_review,
         "findings": commands.command_findings,
