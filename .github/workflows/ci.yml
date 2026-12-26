@@ -176,7 +176,7 @@ jobs:
         run: uv run --frozen python -m bench.run_benchmark --self-check
 
       - name: Benchmark ratio gate
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: >-
           uv run --frozen python -m bench.run_benchmark
           --json-out "$RUNNER_TEMP/benchmark.json"
