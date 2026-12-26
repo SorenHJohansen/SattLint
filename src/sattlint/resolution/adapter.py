@@ -166,6 +166,10 @@ class SemanticSession:
         self._program_pictures: dict[str, BasePicture] = {}
         self._record_graph: RecordGraph | None = None
         self._record_graph_by_unit: dict[str, RecordGraph] = {}
+        self._field_path_cache: dict[
+            tuple[RecordGraph, ScalarDatatype | str, tuple[str, ...], str | None],
+            str,
+        ] = {}
         self._scope_graph: ScopeGraph | None = None
         self._build()
 
@@ -721,6 +725,10 @@ class ScopeContext:
             set() if submodule_mapped_source_keys is None else submodule_mapped_source_keys
         )
         self._resolve_cache: dict[str, tuple[Variable | None, str, list[str], list[str]]] = {}
+        self._field_path_cache: dict[
+            tuple[object, ScalarDatatype | str, tuple[str, ...], str | None],
+            str,
+        ] = {}
         self.nearest_declaration_cache: dict[str, tuple[Variable, list[str], list[str]] | None] = {}
         self._mapping_overrides: dict[str, tuple[Variable, str, list[str], list[str]]] = (
             {} if mapping_overrides is None else dict(mapping_overrides)
@@ -844,14 +852,25 @@ class ScopeContext:
         if not offset:
             return ""
         library = (storage.library if storage is not None else None) or self.current_library
-        resolution = self.session.record_graph.lookup_field_path(
+        record_graph = self.session.record_graph
+        cache = getattr(self.session, "_field_path_cache", None)
+        if cache is None:
+            cache = self._field_path_cache
+        cache_key = (record_graph, source_var.datatype, offset, library)
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+        resolution = record_graph.lookup_field_path(
             source_var.datatype,
             offset,
             library=library,
         )
         if resolution.resolved and resolution.fields:
-            return ".".join(field.name for field in resolution.fields)
-        return ".".join(offset)
+            field_path = ".".join(field.name for field in resolution.fields)
+        else:
+            field_path = ".".join(offset)
+        cache[cache_key] = field_path
+        return field_path
 
     def _resolution_result(
         self,

@@ -1387,6 +1387,63 @@ def test_resolution_result_resolves_storage_field_paths_and_own_path() -> None:
     assert context._resolution_result(own_path, lexical) == (payload, "", ["Root"], ["Root<BP>"])
 
 
+def test_field_path_text_caches_parser_lookup_per_datatype_offset_and_library() -> None:
+    inner = _datatype("Inner", fields=[_var("Leaf", ScalarDatatype.BOOLEAN)])
+    outer_type = _datatype("OuterRec", fields=[_var("Nested", "Inner")])
+    payload = _var("Payload", "OuterRec")
+    picture = _picture("Root", locals_=[payload], datatypes=[outer_type, inner])
+    context = ContextBuilder(picture).build_for_basepicture()
+    record_graph = context.session.record_graph
+    calls: list[tuple[object, tuple[str, ...], str | None]] = []
+
+    class _CountingRecordGraph:
+        def lookup_field_path(
+            self,
+            datatype: ScalarDatatype | str,
+            fields: Sequence[str],
+            *,
+            library: str | None = None,
+        ) -> object:
+            calls.append((datatype, tuple(fields), library))
+            return record_graph.lookup_field_path(datatype, tuple(fields), library=library)
+
+    context.session._record_graph = cast(Any, _CountingRecordGraph())
+
+    assert context._field_path_text(payload, ("Nested", "Leaf")) == "Nested.Leaf"
+    assert context._field_path_text(payload, ("Nested", "Leaf")) == "Nested.Leaf"
+    assert len(calls) == 1
+
+    assert context._field_path_text(payload, ("Missing",)) == "Missing"
+    assert context._field_path_text(payload, ("Missing",)) == "Missing"
+    assert len(calls) == 2
+
+    context.current_library = "Lib"
+    assert context._field_path_text(payload, ("Nested", "Leaf")) == "Nested.Leaf"
+    assert len(calls) == 3
+    assert calls[-1][2] == "Lib"
+
+    context.current_library = None
+    other_context = ContextBuilder(picture, session=context.session).build_for_basepicture()
+    other_payload = _var("OtherPayload", "OuterRec")
+    assert other_context._field_path_text(other_payload, ("Nested", "Leaf")) == "Nested.Leaf"
+    assert len(calls) == 3
+
+    class _MinimalSession:
+        def __init__(self, graph: object) -> None:
+            self.record_graph = graph
+
+        def register_context(self, *_args: object) -> None:
+            return None
+
+    fallback_context = ScopeContext(
+        session=cast(Any, _MinimalSession(record_graph)),
+        primary=context._primary,
+        module_path=["Root"],
+        display_module_path=["Root<BP>"],
+    )
+    assert fallback_context._field_path_text(payload, ("Nested", "Leaf")) == "Nested.Leaf"
+
+
 def test_semantic_session_reuses_the_loaded_project_index_and_rejects_missing_units() -> None:
     root_picture = _picture("Root")
     other_picture = _picture("Other")
