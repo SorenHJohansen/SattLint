@@ -58,8 +58,8 @@ PINS: dict[str, tuple[str, str]] = {
         "dd9150b297208ab44c16ba68cb6daeffd8d44f5ed5ae77998cce3dec61dab6e7",
     ),
     "comment-code": (
-        "2026-12-25-analyzer-metadata-1",
-        "e34b5782720a9a5bad4cbc56243423a626116949f28751065fbd577efb51c1b7",
+        "2026-12-26-comment-code-ast-1",
+        "5c1e344c49e18dfd59c72b477da361b3e03ab808040618c1b5bff69015d987d5",
     ),
     "cyclomatic-complexity": (
         "2026-12-25-analyzer-metadata-1",

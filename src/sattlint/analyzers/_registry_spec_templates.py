@@ -479,7 +479,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.comment_code",
             entrypoint="analyze_comment_code",
-            version="2026-12-25-analyzer-metadata-1",
+            version="2026-12-26-comment-code-ast-1",
             default_severity="info",
             kinds=("comment_code",),
             category="correctness",

@@ -193,6 +193,11 @@ def _extract_code_candidates(comment_text: str) -> list[str]:
     return candidates
 
 
+def comment_code_indicators(comment_text: str) -> tuple[str, ...]:
+    """Return the code-like syntax indicators found in one comment's text."""
+    return _comment_code_indicators(comment_text)
+
+
 def _comment_code_indicators(comment_text: str) -> tuple[str, ...]:
     """
     Determine if comment contains code using hybrid approach:
