@@ -309,7 +309,8 @@ def _private_analyzer_import_violations(analyzer_dir: Path = ANALYZER_DIR) -> li
             private_module = any(segment.startswith("_") for segment in module_segments)
             private_name = any(name.startswith("_") for name in names)
             if private_module or private_name:
-                violations.append(f"{path.relative_to(analyzer_dir)} imports private {imported_module} names={names}")
+                relative = path.relative_to(analyzer_dir).as_posix()
+                violations.append(f"{relative} imports private {imported_module} names={names}")
     return violations
 
 
@@ -320,7 +321,8 @@ def _shared_policy_import_violations(analyzer_dir: Path = ANALYZER_DIR) -> list[
             for imported_module, _names in _analyzer_import_targets(path, analyzer_dir):
                 remainder = imported_module[len(_ANALYZER_MODULE_DOTTED_PREFIX) :].split(".")
                 if remainder and remainder[0] and remainder[0] not in _SHARED_ANALYZER_PACKAGES:
-                    violations.append(f"{path.relative_to(analyzer_dir)} imports {imported_module}")
+                    relative = path.relative_to(analyzer_dir).as_posix()
+                    violations.append(f"{relative} imports {imported_module}")
     return violations
 
 

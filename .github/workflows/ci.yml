@@ -297,7 +297,7 @@ jobs:
 
       - name: Full pytest
         run: >-
-          uv run --frozen python -m pytest -q --tb=short -n auto
+          uv run --frozen python scripts/windows_pytest.py -q --tb=short -n auto
           --dist worksteal
 
       - name: Package smoke (clean wheel install)

@@ -192,8 +192,8 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
         (program_dir / "NoDeps.l").write_text("Other\n", encoding="utf-8")
         (program_dir / "DupLocal.s").write_text("", encoding="utf-8")
         (program_dir / "DupLocal.l").write_text("Selected\n", encoding="utf-8")
-        (other_dir / "Remote.s").write_text("", encoding="utf-8")
-        (other_dir / "Remote.z").write_text("Selected\n", encoding="utf-8")
+        (other_dir / "remote.s").write_text("", encoding="utf-8")
+        (other_dir / "remote.z").write_text("Selected\n", encoding="utf-8")
         (other_dir / "Ignore.s").write_text("", encoding="utf-8")
         (other_dir / "Ignore.z").write_text("Other\n", encoding="utf-8")
         session.invalidate()
@@ -212,7 +212,7 @@ def test_analysis_loading_reverse_consumer_helpers_cover_scan_and_queueing(
     assert visits == [
         ("CandidateA", program_dir),
         ("DupLocal", program_dir),
-        ("Remote", other_dir),
+        ("remote", other_dir),
     ]
 
 

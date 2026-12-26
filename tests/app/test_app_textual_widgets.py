@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -1646,6 +1647,8 @@ def test_saved_configuration_listing_reuses_one_directory_scan(
 
     second = projects_dir / "Two.slproj"
     second.write_text("", encoding="utf-8")
+    current_mtime_ns = projects_dir.stat().st_mtime_ns
+    os.utime(projects_dir, ns=(current_mtime_ns + 1_000_000_000, current_mtime_ns + 1_000_000_000))
     assert app_textual_widgets_module._saved_configuration_paths(projects_dir) == (first, second)
     assert scans == [projects_dir, projects_dir]
 
