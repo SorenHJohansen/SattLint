@@ -5,7 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..models.severity import Severity
-from .framework import AnalyzerCategory, AnalyzerScope
+from .framework import (
+    AnalyzerCategory,
+    AnalyzerInputArtifact,
+    AnalyzerInputScope,
+    AnalyzerOutputGranularity,
+    AnalyzerScope,
+)
 
 
 @dataclass(frozen=True)
@@ -33,6 +39,15 @@ class AnalyzerSpecTemplate:
     default_severity: Severity = "warning"
     #: The kind keys this analyzer can emit.
     kinds: tuple[str, ...] = ()
+    #: How much of the project this analyzer reads. Built-ins must declare this
+    #: explicitly; there is no conservative default for built-ins.
+    input_scope: AnalyzerInputScope = AnalyzerInputScope.PROJECT
+    #: Whether findings are attributable to one unit or aggregated per target.
+    output_granularity: AnalyzerOutputGranularity = AnalyzerOutputGranularity.PER_TARGET
+    #: External artifacts this analyzer reads beyond the unit's own AST.
+    input_artifacts: tuple[AnalyzerInputArtifact, ...] = ()
+    #: Per-unit result cache version marker, separate from ``version``.
+    result_cache_version: str = ""
 
 
 def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
@@ -126,6 +141,14 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.variables",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.CLOSURE,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            input_artifacts=(
+                AnalyzerInputArtifact.SIDECAR,
+                AnalyzerInputArtifact.GRAPHICS,
+                AnalyzerInputArtifact.INVOCATION_PATHS,
+            ),
+            result_cache_version="1",
             kinds=(
                 "unused",
                 "unused_datatype",
@@ -179,6 +202,12 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.datatype_fields",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.PROJECT,
+            output_granularity=AnalyzerOutputGranularity.PER_TARGET,
+            input_artifacts=(
+                AnalyzerInputArtifact.ROOT_LISTING,
+                AnalyzerInputArtifact.SIDECAR,
+            ),
             kinds=(
                 "unused_datatype",
                 "unused_datatype_field",
@@ -205,6 +234,12 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.moduletype_usage",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.PROJECT,
+            output_granularity=AnalyzerOutputGranularity.PER_TARGET,
+            input_artifacts=(
+                AnalyzerInputArtifact.ROOT_LISTING,
+                AnalyzerInputArtifact.SIDECAR,
+            ),
             kinds=("module.unused_type",),
         ),
         AnalyzerSpecTemplate(
@@ -243,6 +278,9 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.module_layout",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.UNIT,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            input_artifacts=(AnalyzerInputArtifact.GRAPHICS,),
             kinds=(
                 "module_layout.invalid_clipping",
                 "module_layout.origo_not_centered_or_corner",
@@ -272,6 +310,9 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.picture_display_paths",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.CLOSURE,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
             kinds=(
                 "picture_display_paths.unresolved",
                 "picture_display_paths.above_base",
@@ -307,6 +348,9 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.string_usage",
             entrypoint="run_string_capacity",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.CLOSURE,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
             kinds=(
                 "string_capacity.literal_overflow",
                 "string_capacity.assignment_overflow",
@@ -341,6 +385,9 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.string_usage",
             entrypoint="run_string_style",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.CLOSURE,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
             default_severity="info",
             kinds=(
                 "string_style.narrower_datatype",
@@ -401,6 +448,12 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.icf.analyzer",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.PROJECT,
+            output_granularity=AnalyzerOutputGranularity.PER_TARGET,
+            input_artifacts=(
+                AnalyzerInputArtifact.ICF,
+                AnalyzerInputArtifact.ROOT_LISTING,
+            ),
             kinds=(
                 "icf.program_mismatch",
                 "icf.unresolved_path",
@@ -456,6 +509,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.sfc",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.UNIT,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             kinds=(
                 "sfc_missing_initial_step",
                 "sfc_unreachable_sequence_node",
@@ -480,6 +535,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.comment_code",
             entrypoint="analyze_comment_code",
             version="2026-12-26-comment-code-ast-1",
+            input_scope=AnalyzerInputScope.UNIT,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             default_severity="info",
             kinds=("comment_code",),
             category="correctness",
@@ -515,6 +572,9 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.alarm_integrity",
             entrypoint="run",
             version="2026-12-26-contract-scope-batch-1",
+            input_scope=AnalyzerInputScope.CLOSURE,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
             kinds=(
                 "alarm.duplicate_tag",
                 "alarm.duplicate_message_tag",
@@ -548,6 +608,9 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.library_contracts",
             entrypoint="run",
             version="2026-12-26-contract-scope-batch-1",
+            input_scope=AnalyzerInputScope.CLOSURE,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
             kinds=(
                 "library.io_name_mismatch",
                 "library.usage_value_invalid",
@@ -577,6 +640,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.cyclomatic_complexity",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.UNIT,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             default_severity="info",
             kinds=(
                 "module.cyclomatic_complexity",
@@ -607,6 +672,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.same_cycle",
             entrypoint="run",
             version="2026-12-25-analyzer-metadata-1",
+            input_scope=AnalyzerInputScope.UNIT,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             kinds=(
                 "same_cycle_parallel_read_write_hazard",
                 "sfc_parallel_write_race",
@@ -652,6 +719,8 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             module="sattlint.analyzers.dataflow",
             entrypoint="run",
             version="2026-12-26-dataflow-partition-1",
+            input_scope=AnalyzerInputScope.UNIT,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             kinds=(
                 "dataflow.dead_overwrite",
                 "dataflow.conflicting_constants",

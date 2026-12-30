@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 from time import perf_counter
 from typing import Any, Literal, Protocol, cast
 
@@ -34,6 +35,34 @@ from ._shared_analysis import (
 type AnalyzerCategory = Literal["correctness", "heuristic", "style"]
 type AnalyzerScope = Literal["per-target", "per-run"]
 
+
+class AnalyzerInputScope(StrEnum):
+    """How much of the project an analyzer reads to produce its findings."""
+
+    UNIT = "unit"  # reads only the target unit's own AST + shared artifacts
+    CLOSURE = "closure"  # reads the target unit plus its dependency closure
+    TARGET_GRAPH = "target-graph"  # reads the full target invocation graph
+    PROJECT = "project"  # reads across targets (current per-run scope)
+
+
+class AnalyzerOutputGranularity(StrEnum):
+    """How findings map back to units."""
+
+    PER_UNIT = "per-unit"  # findings attributable to one unit
+    PER_TARGET = "per-target"  # findings aggregated across the target
+
+
+class AnalyzerInputArtifact(StrEnum):
+    """External artifacts an analyzer reads beyond the unit's own AST."""
+
+    SIDECAR = "sidecar"  # .l/.z dependency files
+    GRAPHICS = "graphics"  # .g/.y companion files
+    DISTRIBUTION = "distribution"  # distribution companion files
+    ICF = "icf"  # .icf connection files
+    ROOT_LISTING = "root-listing"  # directory contents of configured roots
+    INVOCATION_PATHS = "invocation-paths"  # module type invocation paths/parameter mappings
+
+
 __all__ = [
     "FINDING_KINDS",
     "AnalysisContext",
@@ -41,7 +70,10 @@ __all__ = [
     "AnalysisSharedArtifacts",
     "Analyzer",
     "AnalyzerCategory",
+    "AnalyzerInputArtifact",
+    "AnalyzerInputScope",
     "AnalyzerLifecycleMixin",
+    "AnalyzerOutputGranularity",
     "AnalyzerScope",
     "AnalyzerSpec",
     "BasePictureAnalyzer",
@@ -318,6 +350,19 @@ class AnalyzerSpec:
     #: Settings namespaces this analyzer reads under
     #: ``[analysis.plugin_settings.<namespace>]``.
     settings_namespaces: tuple[str, ...] = ()
+    #: How much of the project this analyzer reads. Drives per-unit cache
+    #: invalidation scope. Built-ins declare this explicitly; plugins default
+    #: to PROJECT (conservative).
+    input_scope: AnalyzerInputScope = AnalyzerInputScope.PROJECT
+    #: Whether findings are attributable to one unit or aggregated across the target.
+    output_granularity: AnalyzerOutputGranularity = AnalyzerOutputGranularity.PER_TARGET
+    #: External artifacts this analyzer reads beyond the unit's own AST.
+    #: Only declared artifacts participate in cache key derivation.
+    input_artifacts: tuple[AnalyzerInputArtifact, ...] = ()
+    #: Per-unit result cache version marker, separate from ``version`` (which
+    #: invalidates the whole-report cache). Bump when the per-unit finding
+    #: shape changes without a full behavior change.
+    result_cache_version: str = ""
 
 
 @dataclass(frozen=True)
