@@ -36,6 +36,9 @@ from .framework import (
     AnalysisSharedArtifacts,
     Analyzer,
     AnalyzerCategory,
+    AnalyzerInputArtifact,
+    AnalyzerInputScope,
+    AnalyzerOutputGranularity,
     AnalyzerScope,
     AnalyzerSpec,
     Issue,
@@ -148,6 +151,10 @@ def register_analyzer(
     scope: AnalyzerScope = "per-target",
     slow: bool = False,
     settings_namespaces: tuple[str, ...] = (),
+    input_scope: AnalyzerInputScope = AnalyzerInputScope.PROJECT,
+    output_granularity: AnalyzerOutputGranularity = AnalyzerOutputGranularity.PER_TARGET,
+    input_artifacts: tuple[AnalyzerInputArtifact, ...] = (),
+    result_cache_version: str = "",
 ) -> Callable[[Analyzer], Analyzer]:
     """Register a ``run(context) -> Report`` function as a new analyzer.
 
@@ -170,6 +177,15 @@ def register_analyzer(
         slow: Whether the analyzer is expected to take noticeably longer than a plain check.
         settings_namespaces: ``[analysis.plugin_settings.<namespace>]`` namespaces this
             analyzer reads. Declared namespaces are reported by plugin verification and the UI.
+        input_scope: How much of the project this analyzer reads. Defaults to
+            PROJECT (conservative) for plugins that do not declare narrower inputs.
+        output_granularity: Whether findings are attributable to one unit or
+            aggregated across the target.
+        input_artifacts: External artifacts this analyzer reads beyond the
+            unit's own AST. Only declared artifacts participate in cache key
+            derivation.
+        result_cache_version: Per-unit result cache version marker, separate
+            from ``version``. Bump when the per-unit finding shape changes.
 
     Returns:
         The decorator that registers the given runnable and returns it unchanged.
@@ -229,6 +245,10 @@ def register_analyzer(
             slow=slow,
             plugin=owner,
             settings_namespaces=normalized_namespaces,
+            input_scope=input_scope,
+            output_granularity=output_granularity,
+            input_artifacts=input_artifacts,
+            result_cache_version=result_cache_version,
         )
         _plugin_analyzers[canonical_key] = spec
         _bump_plugin_registry_generation()
@@ -479,6 +499,9 @@ __all__ = [
     "AnalysisSharedArtifacts",
     "Analyzer",
     "AnalyzerCategory",
+    "AnalyzerInputArtifact",
+    "AnalyzerInputScope",
+    "AnalyzerOutputGranularity",
     "AnalyzerPluginError",
     "AnalyzerScope",
     "AnalyzerSpec",

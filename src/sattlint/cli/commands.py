@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -137,6 +138,7 @@ def collect_checks_result(
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
     report_detail: ReportDetail = "full",
+    cache_read_only: bool = False,
 ) -> ChecksRunResult:
     """Kept as a module seam so tests and callers can replace the analysis run.
 
@@ -156,6 +158,7 @@ def collect_checks_result(
         emit_output=emit_output,
         progress=progress,
         report_detail=report_detail,
+        cache_read_only=cache_read_only,
     )
 
 
@@ -274,6 +277,8 @@ class _AnalyzeOptions:
     targets: tuple[str, ...]
     modules: tuple[str, ...]
     use_cache: bool
+    prewarm: bool
+    cache_read_only: bool
     refresh_ast: bool
     persist_run: bool
     fail_on: FailOn
@@ -410,6 +415,8 @@ def _analyze_options(args: argparse.Namespace) -> _AnalyzeOptions:
         targets=tuple(str(value) for value in args.target),
         modules=tuple(str(value) for value in args.module),
         use_cache=not bool(args.no_cache),
+        prewarm=bool(args.prewarm),
+        cache_read_only=bool(args.cache_read_only),
         refresh_ast=bool(args.refresh_ast),
         persist_run=not bool(args.no_save),
         fail_on=cast(FailOn, str(args.fail_on)),
@@ -941,6 +948,7 @@ def _capture_run(
     report_detail: ReportDetail = "full",
     emit_output: Callable[[str], None] | None = None,
     run_id_file: Path | None = None,
+    cache_read_only: bool = False,
 ) -> ChecksRunResult:
     try:
         return collect_checks_result(
@@ -953,6 +961,7 @@ def _capture_run(
             progress=progress,
             report_detail=report_detail,
             emit_output=emit_output,
+            cache_read_only=cache_read_only,
         )
     except TargetLoadError as exc:
         if persist_run:
@@ -1364,7 +1373,7 @@ def _load_analyze_baseline(path: Path | None, project_root: Path) -> tuple[Path 
     return resolved, None if resolved is None else _load_baseline_for_cli(resolved)
 
 
-def command_analyze(args: argparse.Namespace) -> int:
+def command_analyze(args: argparse.Namespace) -> int:  # noqa: PLR0915 - the CLI boundary keeps its phases inline
     options = _analyze_options(args)
     if options.include_parser_diagnostics and options.output.output_format == "sarif":
         raise CliError(
@@ -1373,6 +1382,11 @@ def command_analyze(args: argparse.Namespace) -> int:
             exit_code=2,
             details={"format": options.output.output_format},
         )
+    # --prewarm enables the per-unit result cache for this process and never
+    # writes a run record. The env var is the opt-in gate the worker loop
+    # reads; setting it here keeps --prewarm self-contained.
+    if options.prewarm:
+        os.environ["SATTLINT_UNIT_RESULT_CACHE"] = "1"
     # The file describes this command's run only. Clear an earlier id before a
     # failure can leave the caller selecting a run that this invocation did not
     # produce.
@@ -1388,17 +1402,19 @@ def command_analyze(args: argparse.Namespace) -> int:
     live_diagnostics = (
         stderr_diagnostic_writer() if options.report_detail != "full" and not options.output.quiet else None
     )
+    persist_run = options.persist_run and not options.prewarm
     result = _capture_run(
         cfg,
         keys,
         use_cache=options.use_cache,
         refresh_ast=options.refresh_ast,
-        persist_run=options.persist_run,
+        persist_run=persist_run,
         project_path=project_path,
         progress=stderr_progress_writer() if options.progress and not options.output.quiet else None,
         report_detail=options.report_detail,
         emit_output=live_diagnostics,
         run_id_file=options.run_id_file,
+        cache_read_only=options.cache_read_only,
     )
     # The run is already stored by the time collection returns; the id file is
     # what lets a parent process avoid reading the full output artifact.
@@ -1408,6 +1424,17 @@ def command_analyze(args: argparse.Namespace) -> int:
         _write_diagnostics(result, options)
         return 130
     partial_failures = _admit_run_result(result, cfg, options, project_path=project_path, keys=keys)
+    if options.prewarm:
+        # Prewarm populates the cache and exits without emitting the findings
+        # payload or writing a run record.
+        _write_diagnostics(result, options)
+        if not options.output.quiet:
+            sys.stderr.write(
+                f"Prewarm complete: {len(result.selected_analyzers)} analyzers, "
+                f"{sum(1 for t in result.targets if not t.is_pseudo)} targets.\n"
+            )
+            sys.stderr.flush()
+        return 2 if partial_failures else 0
     if options.result_only:
         # The interactive child stores its run and publishes the id; it reads
         # the serialized document only to recover per-target failures from a

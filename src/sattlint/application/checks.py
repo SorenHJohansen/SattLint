@@ -20,8 +20,17 @@ from sattlint.parser_api import BasePicture
 from .. import config as config_module
 from ..analyzers import registry as analysis_dispatch_module
 from ..analyzers.framework import AnalyzerSpec
-from ..cache import AnalysisReportCache, ManifestSnapshot, compute_analysis_report_cache_key, get_cache_dir_or_none
+from ..cache import (
+    AnalysisReportCache,
+    ManifestSnapshot,
+    UnitResultCache,
+    build_unit_result_cache,
+    cache_dir_is_writable,
+    compute_analysis_report_cache_key,
+    get_cache_dir_or_none,
+)
 from ..cache.decoding import as_object_mapping
+from ..config import analysis as config_analysis
 from ..config.types import ConfigDict
 from ..config.validation import target_exists
 from ..core import profiling as profiling_module
@@ -97,6 +106,33 @@ def _iter_loaded_projects(
 
 def _target_is_library(cfg: ConfigDict, project_bp: BasePicture, graph: ProjectGraph) -> bool:
     return project_application.target_is_library(cfg, project_bp, graph)
+
+
+def _cache_read_only_from_config(cfg: ConfigDict) -> bool:
+    """Whether the analysis config requests read-only cache mode.
+
+    Reads ``analysis.cache_read_only`` from the project configuration. The
+    key is optional; a missing or non-boolean value means read-write.
+    """
+    analysis = cast(object, cfg.get("analysis"))
+    if not isinstance(analysis, Mapping):
+        return False
+    section = cast(Mapping[str, object], analysis)
+    value = section.get("cache_read_only")
+    return value is True
+
+
+def _unit_result_cache_bounds_from_config(cfg: ConfigDict) -> tuple[int, int]:
+    """The per-unit result cache eviction bounds from the analysis config.
+
+    Reads ``analysis.unit_result_cache_max_size_bytes`` and
+    ``analysis.unit_result_cache_max_age_seconds``. Missing or invalid values
+    fall back to the defaults from ``sattlint.config.analysis``.
+    """
+    return (
+        config_analysis.unit_result_cache_max_size_bytes(cfg),
+        config_analysis.unit_result_cache_max_age_seconds(cfg),
+    )
 
 
 def _missing_configured_targets(cfg: ConfigDict) -> tuple[str, ...]:
@@ -404,6 +440,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     progress: ProgressCallback | None = None,
     report_detail: ReportDetail = "full",
     get_cache_dir_fn: Callable[[], Path | None] | None = None,
+    cache_read_only: bool = False,
 ) -> ChecksRunResult:
     uses_default_loader = iter_loaded_projects_fn is None
     resolved_iter_loaded_projects = _iter_loaded_projects if uses_default_loader else iter_loaded_projects_fn
@@ -542,6 +579,26 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         get_cache_dir_fn=resolved_get_cache_dir,
         analyzer_versions=analyzer_versions,
     )
+    # The per-unit result cache follows the same use_cache gate: --no-cache
+    # disables both the report cache and the unit result cache.
+    unit_result_cache: UnitResultCache | None = None
+    if use_cache:
+        cache_dir = resolved_get_cache_dir() if resolved_get_cache_dir is not None else get_cache_dir_or_none()
+        if cache_dir is not None:
+            # Read-only mode activates via the explicit flag, the analysis
+            # config, or automatically when the cache directory is not
+            # writable. A read-only cache still serves hits; it just never
+            # writes, evicts, or creates a signing key.
+            effective_read_only = cache_read_only or _cache_read_only_from_config(cfg)
+            if not effective_read_only:
+                effective_read_only = not cache_dir_is_writable(cache_dir)
+            max_size_bytes, max_age_seconds = _unit_result_cache_bounds_from_config(cfg)
+            unit_result_cache = build_unit_result_cache(
+                cache_dir,
+                read_only=effective_read_only,
+                max_size_bytes=max_size_bytes,
+                max_age_seconds=max_age_seconds,
+            )
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.
@@ -570,6 +627,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         build_module_tree=build_module_tree,
         progress=progress,
         report_detail=report_detail,
+        unit_result_cache=unit_result_cache,
     )
     try:
         with project_loading_module.parser_discovery_session(
@@ -692,6 +750,7 @@ def run_checks_result(
     self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
     report_detail: ReportDetail = "full",
+    cache_read_only: bool = False,
 ) -> ChecksRunResult:
     emit = output_module.emit_output if emit_output is None else emit_output
     return collect_run_checks_result(
@@ -708,6 +767,7 @@ def run_checks_result(
         self_check_fn=self_check_fn,
         emit_output=emit,
         report_detail=report_detail,
+        cache_read_only=cache_read_only,
     )
 
 

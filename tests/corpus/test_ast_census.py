@@ -71,6 +71,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "datecode",
         "is_frame_module",
         "sections",
+        "full_range",
     ),
     "BinOp": (
         "left",
@@ -148,6 +149,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "parametermappings",
         "trailing_comments",
         "sections",
+        "full_range",
     ),
     "FuncCall": (
         "name",
@@ -269,6 +271,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "header",
         "moduletype_name",
         "parametermappings",
+        "full_range",
     ),
     "NotOp": (
         "operand",
@@ -362,6 +365,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
         "parametermappings",
         "trailing_comments",
         "sections",
+        "full_range",
     ),
     "SourceSpan": (
         "start",
@@ -423,6 +427,7 @@ AST_NODE_CENSUS: dict[str, tuple[str, ...]] = {
 REVIEWED_UNUSED_FIELDS: dict[str, str] = {
     "BasePicture.header_info": "round-trip header text; the analyzers read header and declarations",
     "BasePicture.datecode": "unit identity; loaded programs are keyed by name, not datecode",
+    "BasePicture.full_range": "layout metadata for parser incremental fragment reuse; analyzers read declaration_span and span fields",
     "BasePicture.is_frame_module": "frame kind is already carried by the FrameModule node",
     "BasePicture.trailing_comments": "presentation comments; the parser field-role registry omits them from fingerprints",
     "ClippingClause.corner_tails": "graphics corner metadata; layout reads bounds and tails",
@@ -431,6 +436,7 @@ REVIEWED_UNUSED_FIELDS: dict[str, str] = {
     "DataType.trailing_comments": "presentation comments; the parser field-role registry omits them from fingerprints",
     "Equation.layer_info": "layer metadata; analysis reads name, position, size, and code",
     "FrameModule.datecode": "unit identity; loaded programs are keyed by name, not datecode",
+    "FrameModule.full_range": "layout metadata for parser incremental fragment reuse; analyzers read declaration_span and span fields",
     "FrameModule.trailing_comments": "presentation comments; the parser field-role registry omits them from fingerprints",
     "GraphicsBinding.declared_length": "wire length metadata; analysis reads raw_text and value",
     "GraphicsBinding.effective_text": "native-prefix metadata; analysis reads the complete raw_text",
@@ -452,11 +458,13 @@ REVIEWED_UNUSED_FIELDS: dict[str, str] = {
     "ModuleTypeDef.groupconn_global": "graphics group connector metadata; layout reads the module box",
     "ModuleTypeDef.description_comments": "presentation comments; the parser field-role registry omits them from fingerprints",
     "ModuleTypeDef.trailing_comments": "presentation comments; the parser field-role registry omits them from fingerprints",
+    "ModuleTypeInstance.full_range": "layout metadata for parser incremental fragment reuse; analyzers read declaration_span and span fields",
     "Sequence.seqcontrol": "sequence header flag; analysis reads name, position, size, and body",
     "Sequence.seq_options": "written option spellings; the derived flags cover the option facts",
     "Sequence.seqtimer": "sequence header flag; analysis reads name, position, size, and body",
     "Sequence.layer_info": "layer metadata; analysis reads name, position, size, and body",
     "SingleModule.datecode": "invocation identity; analysis reads the header and mappings",
+    "SingleModule.full_range": "layout metadata for parser incremental fragment reuse; analyzers read declaration_span and span fields",
     "SingleModule.trailing_comments": "presentation comments; the parser field-role registry omits them from fingerprints",
     "Variable.global_var": "declaration modifier; the parser already exposes modifiers including global",
     "Variable.has_explicit_default": "declaration detail; analysis uses init_value and init_is_duration",
@@ -468,7 +476,7 @@ SRC_DIR = Path(__file__).resolve().parents[2] / "src" / "sattlint"
 #: The pinned node and field totals, so a change of either is visible in the
 #: failure message even when a field is renamed on the same node.
 PINNED_NODE_COUNT = 54
-PINNED_FIELD_COUNT = 271
+PINNED_FIELD_COUNT = 275
 
 
 def _public_ast_dataclasses() -> dict[str, type[_DataclassNode]]:

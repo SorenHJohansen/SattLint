@@ -189,6 +189,22 @@ def _build_analyze_parser(subparsers: _SubParserAction) -> None:
     )
     parser.add_argument("--no-cache", action="store_true", help="Ignore stored analyzer reports for this run.")
     parser.add_argument(
+        "--prewarm",
+        action="store_true",
+        help=(
+            "Populate the per-unit result cache without writing a run record. "
+            "Runs all selected analyzers, writes cache entries, and exits."
+        ),
+    )
+    parser.add_argument(
+        "--cache-read-only",
+        action="store_true",
+        help=(
+            "Open the per-unit result cache for reading only: no writes, no eviction, no key creation. "
+            "Also activates automatically when the cache directory is not writable."
+        ),
+    )
+    parser.add_argument(
         "--refresh-ast",
         action="store_true",
         help="Load each target through the parser instead of reporting a cached target without loading its project.",

@@ -10,6 +10,50 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- The per-unit result cache now implements all four eviction strategies from
+  the Phase 4 design (section 8.1). Orphan pruning removes generation
+  directories whose parser, foundation, or schema version no longer matches
+  the current build, by directory name only, on cache open. Age bound pruning
+  removes entries older than `analysis.unit_result_cache_max_age_seconds`
+  (default 30 days) on cache open. Size bound eviction enforces
+  `analysis.unit_result_cache_max_size_bytes` (default 256 MB) after each
+  save, removing least-recently-written entries first. Removed-unit pruning
+  via `prune_removed_units` deletes entries whose unit no longer exists in the
+  current project during the save phase. All eviction paths are no-ops in
+  read-only mode and treat OSError as a skip, never an error. An
+  `evicted_records` counter on `UnitResultCache` reports how many entries
+  eviction removed since the cache was opened.
+- Analyzer metadata now carries input scope, output granularity, and input
+  artifact declarations. Each built-in analyzer declares how much of the
+  project it reads (`unit`, `closure`, `target-graph`, `project`), whether its
+  findings are attributable to one unit or aggregated per target, and which
+  external artifacts (sidecar, graphics, distribution, ICF, root listing,
+  invocation paths) participate in cache invalidation. Plugins default to the
+  conservative `project` scope until they declare narrower inputs.
+- A per-unit analyzer result cache stores one entry per analyzer per unit,
+  keyed on the parser's snapshot digests. A warm fresh process skips an
+  analyzer for units whose inputs have not changed, returning byte-identical
+  findings. The migrated analyzers are `variables`, `dataflow`,
+  `cyclomatic-complexity`, `comment-code`, and `module-layout`. Entries use
+  the same signed-envelope, restricted-unpickler, and atomic-write discipline
+  as the report cache. `--no-cache` bypasses both the report cache and the
+  per-unit result cache. The cache key includes artifact-specific digests
+  (sidecar, graphics, distribution, ICF, invocation paths) only when the
+  analyzer declares the corresponding input artifact, so an edit to an
+  artifact an analyzer does not read does not invalidate its entries.
+  Analyzers that read published facts from the `variables` analyzer (`sfc`,
+  `same-cycle`) are not yet cache-enabled because a warm cache hit must
+  re-publish those facts for downstream consumers.
+- `sattlint analyze --prewarm` populates the per-unit result cache without
+  writing a run record. It runs all selected analyzers, writes cache entries,
+  and exits, which is useful for CI warm-up or pre-populating a cache before
+  an interactive session. `sattlint analyze --cache-read-only` opens the
+  per-unit result cache for reading only: no writes, no eviction, and no
+  signing-key creation. Read-only mode also activates via
+  `analysis.cache_read_only = true` in the project configuration or
+  automatically when the cache directory is not writable. If the HMAC key file
+  does not exist in read-only mode, every entry is a miss because signatures
+  cannot be verified.
 - Analyzer metadata now carries an advisory slow marker for analyzers with a
   noticeably longer measured runtime. No built-in analyzer is currently marked
   slow; the workspace-wide checks were evaluated individually and measured times

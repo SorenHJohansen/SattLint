@@ -38,6 +38,10 @@ def build_default_analyzers() -> list[AnalyzerSpec]:
             slow=template.slow,
             default_severity=template.default_severity,
             kinds=template.kinds,
+            input_scope=template.input_scope,
+            output_granularity=template.output_granularity,
+            input_artifacts=template.input_artifacts,
+            result_cache_version=template.result_cache_version,
         )
         for template in default_spec_templates()
     ]

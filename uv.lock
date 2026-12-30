@@ -1317,15 +1317,15 @@ wheels = [
 
 [[package]]
 name = "sattline-parser"
-version = "2026.12.2"
+version = "2026.12.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lark", extra = ["interegular"] },
     { name = "regex" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3e/c3/4ebc067bc1775ba06fdf299f062741ac8359ec16220465cc81115dab93a8/sattline_parser-2026.12.2.tar.gz", hash = "sha256:8ad8a51c1e1a3f685722222c3f8ee112e7797aeb5a63e1ef6bbedbcbbcd465ee", size = 1845259, upload-time = "2026-12-25T15:41:44.704Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/ac/697a57c63cee895ab7b0e960aec59f3688194a0109a2c78c51b6594d3221/sattline_parser-2026.12.3.tar.gz", hash = "sha256:4471800ceb82e6a297dd898c43f4735795146703017e57aafdcdd26a45b657f0", size = 2171086, upload-time = "2026-12-30T12:15:56.771Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e9/d5/17e75b5d89e0f3c434686d7d2deb6816e520027e82603f2ac736dfbeecfe/sattline_parser-2026.12.2-py3-none-any.whl", hash = "sha256:78ab5d56bbb04e36d886af4a87ccbcd357e1a8004ba36295bafd0141ec90abe8", size = 793092, upload-time = "2026-12-25T15:41:43.174Z" },
+    { url = "https://files.pythonhosted.org/packages/57/ad/0dda4d71d4ee8022e5e4e7ea2f410a20c975c71c2ec4290ebd23a01c0114/sattline_parser-2026.12.3-py3-none-any.whl", hash = "sha256:bdd763ddd73aea30a36f4e04e8def3c4a3d4296175a1cd2c45186df88072f4d2", size = 930078, upload-time = "2026-12-30T12:15:54.907Z" },
 ]
 
 [[package]]
@@ -1379,7 +1379,7 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'test'", specifier = ">=3.6.0" },
     { name = "rich", specifier = ">=13.9.0,<16" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.8" },
-    { name = "sattline-parser", specifier = "==2026.12.2" },
+    { name = "sattline-parser", specifier = "==2026.12.3" },
     { name = "sattlint", extras = ["test"], marker = "extra == 'dev'" },
     { name = "textual", specifier = ">=8.2.7,<9" },
     { name = "tomli-w", specifier = ">=1.2.0" },

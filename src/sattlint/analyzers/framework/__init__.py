@@ -20,6 +20,7 @@ from ...findings.issue import Findings, Issue, ReportIssue, empty_issues, format
 from ...findings.kinds import FINDING_KINDS, FindingKindMetadata
 from ...models.project_graph import ProjectGraph
 from ...models.severity import Severity
+from ._cache_metadata import AnalyzerInputArtifact, AnalyzerInputScope, AnalyzerOutputGranularity
 from ._shared_analysis import (
     AnalysisSharedArtifacts,
     FieldUsageOnlyAnalyzer,
@@ -41,7 +42,10 @@ __all__ = [
     "AnalysisSharedArtifacts",
     "Analyzer",
     "AnalyzerCategory",
+    "AnalyzerInputArtifact",
+    "AnalyzerInputScope",
     "AnalyzerLifecycleMixin",
+    "AnalyzerOutputGranularity",
     "AnalyzerScope",
     "AnalyzerSpec",
     "BasePictureAnalyzer",
@@ -318,6 +322,19 @@ class AnalyzerSpec:
     #: Settings namespaces this analyzer reads under
     #: ``[analysis.plugin_settings.<namespace>]``.
     settings_namespaces: tuple[str, ...] = ()
+    #: How much of the project this analyzer reads. Drives per-unit cache
+    #: invalidation scope. Built-ins declare this explicitly; plugins default
+    #: to PROJECT (conservative).
+    input_scope: AnalyzerInputScope = AnalyzerInputScope.PROJECT
+    #: Whether findings are attributable to one unit or aggregated across the target.
+    output_granularity: AnalyzerOutputGranularity = AnalyzerOutputGranularity.PER_TARGET
+    #: External artifacts this analyzer reads beyond the unit's own AST.
+    #: Only declared artifacts participate in cache key derivation.
+    input_artifacts: tuple[AnalyzerInputArtifact, ...] = ()
+    #: Per-unit result cache version marker, separate from ``version`` (which
+    #: invalidates the whole-report cache). Bump when the per-unit finding
+    #: shape changes without a full behavior change.
+    result_cache_version: str = ""
 
 
 @dataclass(frozen=True)
