@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
+from unittest.mock import patch
 
 import pytest
 from textual.css.query import NoMatches
@@ -547,28 +549,134 @@ def test_textual_no_project_gates_analyze_setup_and_results() -> None:
     asyncio.run(_run())
 
 
+# Windows has no SIGKILL, killpg, or getpgid; the POSIX tests that use them
+# are skipped there. The fallbacks keep the module importable on Windows.
+_SIGKILL: signal.Signals = cast("signal.Signals", getattr(signal, "SIGKILL", signal.SIGTERM))
+_KILLPG = getattr(os, "killpg", None)
+_GETPGID = getattr(os, "getpgid", None)
+
+
+def test_watch_stdin_for_eof_returns_on_win32() -> None:
+    """The watcher returns immediately on Windows."""
+    with patch.object(sys, "platform", "win32"):
+        app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
+        app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
+
+
+def test_watch_stdin_for_eof_returns_on_fileno_error() -> None:
+    """The watcher returns when stdin.fileno() raises."""
+    with (
+        patch.object(sys, "platform", "linux"),
+        patch.object(sys.stdin, "fileno", side_effect=OSError("bad fd")),
+    ):
+        app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
+        app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
+
+
+def test_watch_stdin_for_eof_returns_on_poll_error() -> None:
+    """The watcher returns when poller.poll() raises OSError."""
+
+    class _FailingPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            raise OSError("poll failed")
+
+    with (
+        patch.object(sys, "platform", "linux"),
+        patch.object(select, "poll", return_value=_FailingPoller()),
+    ):
+        app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
+        app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
+
+
+def test_watch_stdin_for_eof_exits_on_pollhup() -> None:
+    """The watcher calls app.exit() when POLLHUP is detected."""
+    exit_calls: list[bool] = []
+
+    class _HupPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            return [(0, select.POLLHUP)]
+
+    with (
+        patch.object(sys, "platform", "linux"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_HupPoller()),
+    ):
+
+        class _App:
+            def call_from_thread(self, fn: object) -> None:
+                exit_calls.append(True)
+
+            def exit(self) -> None:
+                pass
+
+        app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
+    assert exit_calls == [True]
+
+
+def test_watch_stdin_for_eof_exits_on_pollerr() -> None:
+    """The watcher calls app.exit() when POLLERR is detected."""
+    exit_calls: list[bool] = []
+
+    class _ErrPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            return [(0, select.POLLERR)]
+
+    with (
+        patch.object(sys, "platform", "linux"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_ErrPoller()),
+    ):
+
+        class _App:
+            def call_from_thread(self, fn: object) -> None:
+                exit_calls.append(True)
+
+            def exit(self) -> None:
+                pass
+
+        app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
+    assert exit_calls == [True]
+
+
 def _set_pdeathsig() -> None:
     """Kill the child when the parent dies (prevents orphaned processes)."""
+    if sys.platform == "win32":
+        return
     import ctypes  # noqa: PLC0415
 
     libc = ctypes.CDLL("libc.so.6", use_errno=True)
     pr_set_pdeathsig = 1
-    libc.prctl(pr_set_pdeathsig, signal.SIGKILL, 0, 0, 0)
+    libc.prctl(pr_set_pdeathsig, _SIGKILL, 0, 0, 0)
 
 
 def _cleanup_pty_process(process: subprocess.Popen[bytes], master: int) -> None:
     """Kill the process group and close the PTY master."""
     if process.poll() is None:
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
+        if _KILLPG is not None and _GETPGID is not None:
+            try:
+                _KILLPG(_GETPGID(process.pid), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                process.terminate()
+        else:
             process.terminate()
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
+            if _KILLPG is not None and _GETPGID is not None:
+                try:
+                    _KILLPG(_GETPGID(process.pid), _SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    process.kill()
+            else:
                 process.kill()
             process.wait(timeout=5)
     os.close(master)
