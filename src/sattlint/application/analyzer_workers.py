@@ -232,10 +232,12 @@ def _unit_cache_coordinates(
 
     Returns ``None`` when per-unit caching does not apply: the feature is not
     enabled (``SATTLINT_UNIT_RESULT_CACHE``), the analyzer has not been
-    migrated (empty ``result_cache_version``), does not declare per-unit
-    granularity, its scope is PROJECT, or any datecode-carrying declaration
-    in the unit or its dependency boundary is untrusted (fail closed: never
-    serve a stale result).
+    migrated (empty ``result_cache_version``), the analyzer declared a
+    positive ``min_cache_runtime_ms`` (its typical runtime is below the
+    cache-overhead threshold), does not declare per-unit granularity, its
+    scope is PROJECT, or any datecode-carrying declaration in the unit or
+    its dependency boundary is untrusted (fail closed: never serve a stale
+    result).
 
     The cache identity uses datecode-based digests from the parser:
     ``unit_datecode_digest`` hashes the trusted effective datecodes of all
@@ -265,6 +267,12 @@ def _unit_cache_coordinates(
     # predate the cache metadata fields are treated as not cacheable.
     result_cache_version = getattr(spec, "result_cache_version", "")
     if not result_cache_version:
+        return None
+    # Time-threshold gating: skip the cache for analyzers whose typical runtime
+    # is below their declared minimum, because cache key computation overhead
+    # would exceed the analyzer runtime.
+    min_cache_runtime_ms = getattr(spec, "min_cache_runtime_ms", 0.0)
+    if min_cache_runtime_ms > 0:
         return None
     output_granularity = getattr(spec, "output_granularity", AnalyzerOutputGranularity.PER_TARGET)
     input_scope = getattr(spec, "input_scope", AnalyzerInputScope.PROJECT)

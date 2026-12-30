@@ -335,6 +335,12 @@ class AnalyzerSpec:
     #: invalidates the whole-report cache). Bump when the per-unit finding
     #: shape changes without a full behavior change.
     result_cache_version: str = ""
+    #: Minimum analyzer runtime in milliseconds below which the per-unit result
+    #: cache is bypassed. When 0.0 (default), the cache is always used for
+    #: eligible analyzers. When positive, the analyzer declares that its
+    #: typical runtime is below this threshold and cache key computation
+    #: overhead would exceed the analyzer runtime, so the cache is skipped.
+    min_cache_runtime_ms: float = 0.0
 
 
 @dataclass(frozen=True)
