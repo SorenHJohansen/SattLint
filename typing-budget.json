@@ -1913,7 +1913,7 @@
   "tests/app/test_app_textual_open_cache.py": {
     "any": 0,
     "cast": 1,
-    "object": 45,
+    "object": 43,
     "pyright": 1,
     "type_ignore": 0
   },
