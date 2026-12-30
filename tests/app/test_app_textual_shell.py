@@ -548,26 +548,22 @@ def test_textual_no_project_gates_analyze_setup_and_results() -> None:
     asyncio.run(_run())
 
 
-# Windows has no SIGKILL, killpg, getpgid, POLLHUP, or POLLERR; the POSIX
-# tests that use them are skipped there. The fallbacks keep the module
-# importable on Windows.
-def _get_sigkill() -> signal.Signals:
-    try:
-        return signal.SIGKILL
-    except AttributeError:
-        return signal.SIGTERM
-
-
-_SIGKILL = _get_sigkill()
-_KILLPG = getattr(os, "killpg", None)
-_GETPGID = getattr(os, "getpgid", None)
-_POLLHUP: int = getattr(select, "POLLHUP", 0)
-_POLLERR: int = getattr(select, "POLLERR", 0)
+# Platform-specific constants. Pyright narrows types inside os.name guards,
+# so POSIX-only APIs are safe inside the else branch. See
+# src/sattlint/application/cancellation.py for the production pattern.
+if os.name == "nt":
+    _SIGKILL: signal.Signals = signal.SIGTERM
+    _POLLHUP: int = 0
+    _POLLERR: int = 0
+else:
+    _SIGKILL = signal.SIGKILL
+    _POLLHUP = select.POLLHUP
+    _POLLERR = select.POLLERR
 
 
 def test_watch_stdin_for_eof_returns_on_win32() -> None:
     """The watcher returns immediately on Windows."""
-    with patch.object(sys, "platform", "win32"):
+    with patch.object(os, "name", "nt"):
         app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
         app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
 
@@ -575,7 +571,7 @@ def test_watch_stdin_for_eof_returns_on_win32() -> None:
 def test_watch_stdin_for_eof_returns_on_fileno_error() -> None:
     """The watcher returns when stdin.fileno() raises."""
     with (
-        patch.object(sys, "platform", "linux"),
+        patch.object(os, "name", "posix"),
         patch.object(sys.stdin, "fileno", side_effect=OSError("bad fd")),
     ):
         app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
@@ -593,7 +589,7 @@ def test_watch_stdin_for_eof_returns_on_poll_error() -> None:
             raise OSError("poll failed")
 
     with (
-        patch.object(sys, "platform", "linux"),
+        patch.object(os, "name", "posix"),
         patch.object(select, "poll", return_value=_FailingPoller()),
     ):
         app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
@@ -612,7 +608,7 @@ def test_watch_stdin_for_eof_exits_on_pollhup() -> None:
             return [(0, _POLLHUP)]
 
     with (
-        patch.object(sys, "platform", "linux"),
+        patch.object(os, "name", "posix"),
         patch.object(sys.stdin, "fileno", return_value=0),
         patch.object(select, "poll", return_value=_HupPoller()),
     ):
@@ -640,7 +636,7 @@ def test_watch_stdin_for_eof_exits_on_pollerr() -> None:
             return [(0, _POLLERR)]
 
     with (
-        patch.object(sys, "platform", "linux"),
+        patch.object(os, "name", "posix"),
         patch.object(sys.stdin, "fileno", return_value=0),
         patch.object(select, "poll", return_value=_ErrPoller()),
     ):
@@ -658,7 +654,7 @@ def test_watch_stdin_for_eof_exits_on_pollerr() -> None:
 
 def _set_pdeathsig() -> None:
     """Kill the child when the parent dies (prevents orphaned processes)."""
-    if sys.platform == "win32":
+    if os.name == "nt":
         return
     import ctypes  # noqa: PLC0415
 
@@ -670,23 +666,23 @@ def _set_pdeathsig() -> None:
 def _cleanup_pty_process(process: subprocess.Popen[bytes], master: int) -> None:
     """Kill the process group and close the PTY master."""
     if process.poll() is None:
-        if _KILLPG is not None and _GETPGID is not None:
+        if os.name == "nt":
+            process.terminate()
+        else:
             try:
-                _KILLPG(_GETPGID(process.pid), signal.SIGTERM)
+                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
                 process.terminate()
-        else:
-            process.terminate()
         try:
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            if _KILLPG is not None and _GETPGID is not None:
+            if os.name == "nt":
+                process.kill()
+            else:
                 try:
-                    _KILLPG(_GETPGID(process.pid), _SIGKILL)
+                    os.killpg(os.getpgid(process.pid), signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):
                     process.kill()
-            else:
-                process.kill()
             process.wait(timeout=5)
     os.close(master)
 

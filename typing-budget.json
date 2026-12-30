@@ -2673,6 +2673,13 @@
     "pyright": 0,
     "type_ignore": 0
   },
+  "tests/helpers/stdin_mock.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
   "tests/helpers/stubs.py": {
     "any": 0,
     "cast": 0,
