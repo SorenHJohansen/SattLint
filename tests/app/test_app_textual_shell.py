@@ -8,6 +8,7 @@ import contextlib
 import logging
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
@@ -546,6 +547,33 @@ def test_textual_no_project_gates_analyze_setup_and_results() -> None:
     asyncio.run(_run())
 
 
+def _set_pdeathsig() -> None:
+    """Kill the child when the parent dies (prevents orphaned processes)."""
+    import ctypes  # noqa: PLC0415
+
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    pr_set_pdeathsig = 1
+    libc.prctl(pr_set_pdeathsig, signal.SIGKILL, 0, 0, 0)
+
+
+def _cleanup_pty_process(process: subprocess.Popen[bytes], master: int) -> None:
+    """Kill the process group and close the PTY master."""
+    if process.poll() is None:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                process.kill()
+            process.wait(timeout=5)
+    os.close(master)
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
@@ -595,6 +623,7 @@ def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
             cwd=tmp_path,
             close_fds=True,
             start_new_session=True,
+            preexec_fn=_set_pdeathsig,
         )
     finally:
         os.close(slave)
@@ -613,13 +642,7 @@ def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
             f"sattlint exited with code {process.poll()} within {window_seconds}s (crashed during Textual startup)"
         )
     finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-        os.close(master)
+        _cleanup_pty_process(process, master)
 
 
 def test_textual_no_content_clipped_outside_visible_area() -> None:

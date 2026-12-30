@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import asyncio
+import select
+import sys
 import threading
 from collections import deque
 from collections.abc import Callable, Sequence
@@ -634,6 +636,32 @@ SattLintTextualAppImpl.__qualname__ = "SattLintTextualApp"
 SattLintTextualApp = SattLintTextualAppImpl
 
 
+def _watch_stdin_for_eof(app: SattLintTextualApp) -> None:
+    """Exit the app when stdin reaches EOF (e.g. the PTY master was closed).
+
+    Textual's Linux input thread spins perpetually on stdin EOF because its
+    outer event loop keeps polling a readable-but-empty file descriptor. This
+    watcher detects the hangup via poll() and exits the app cleanly.
+    """
+    if sys.platform == "win32":
+        return
+    try:
+        fd = sys.stdin.fileno()
+    except (OSError, ValueError):
+        return
+    poller = select.poll()
+    poller.register(fd, select.POLLHUP | select.POLLERR)
+    while True:
+        try:
+            events = poller.poll(500)
+        except OSError:
+            return
+        for _event_fd, event in events:
+            if event & (select.POLLHUP | select.POLLERR):
+                app.call_from_thread(app.exit)
+                return
+
+
 def run_textual_shell(
     cfg: ConfigDict,
     *,
@@ -679,6 +707,13 @@ def run_textual_shell(
     )
     if set_textual_menu_interaction_fn is not None:
         set_textual_menu_interaction_fn(bridge.as_menu_interaction())
+    eof_watcher = threading.Thread(
+        target=_watch_stdin_for_eof,
+        args=(textual_app,),
+        name="sattlint-stdin-eof-watcher",
+        daemon=True,
+    )
+    eof_watcher.start()
     try:
         textual_app.run()
     finally:
