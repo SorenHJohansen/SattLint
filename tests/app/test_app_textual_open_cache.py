@@ -161,19 +161,20 @@ def test_stale_report_cache_prewarms_in_the_background_with_progress(tmp_path: P
             await pilot.pause()
 
             assert prewarm_calls == [("variables",)]
-            assert app_instance._busy is True
+            assert app_instance._busy is False
+            assert app_instance._prewarm_coordinator.is_running
             assert len(app_instance.screen_stack) == 1
             app_instance.action_show_setup()
             await pilot.pause()
-            assert "Prewarming analysis reports for 1 target(s)..." in _output_text(app_instance)
+            assert "Prewarming analysis reports for 1 target(s)..." not in _output_text(app_instance)
 
             release_prewarm.set()
             await asyncio.to_thread(prewarm_finished.wait, 5)
-            await _wait_until(lambda: not app_instance._busy, pilot)
+            await asyncio.to_thread(app_instance._prewarm_coordinator.wait_idle, 5)
+            await pilot.pause()
 
-            assert app_instance._status_message == "Analysis cache prewarmed."
-            assert app_instance._status_message_level == "success"
-            assert "Loading TargetA... (1/1)" in _output_text(app_instance)
+            assert app_instance._status_message != "Analysis cache prewarmed."
+            assert "Loading TargetA... (1/1)" not in _output_text(app_instance)
             assert len(app_instance.screen_stack) == 1
 
     asyncio.run(_run())
@@ -261,10 +262,12 @@ def test_adding_a_target_schedules_prewarm_immediately(tmp_path: Path) -> None:
             app_instance._add_selected_setup_target("TargetB")
             await asyncio.to_thread(probe_done.wait, 5)
             await asyncio.to_thread(prewarm_done.wait, 5)
-            await _wait_until(lambda: app_instance._status_message == "Analysis cache prewarmed.", pilot)
+            await asyncio.to_thread(app_instance._prewarm_coordinator.wait_idle, 5)
+            await pilot.pause()
 
             assert probe_calls == [(("TargetB",), ("variables",))]
             assert prewarm_calls == [("variables",)]
+            assert app_instance._status_message != "Analysis cache prewarmed."
 
     asyncio.run(_run())
 
@@ -714,10 +717,11 @@ def test_generation_change_cancels_an_active_prewarm(tmp_path: Path) -> None:
             await pilot.pause()
             assert app_instance._load_configuration_path(project_file) is True
             await asyncio.to_thread(prewarm_started.wait, 5)
-            assert app_instance._busy is True
+            assert app_instance._prewarm_coordinator.is_running
+            assert app_instance._busy is False
             app_instance._advance_project_generation()
             await asyncio.to_thread(prewarm_cancelled.wait, 5)
-            await _wait_until(lambda: not app_instance._busy, pilot)
+            await asyncio.to_thread(app_instance._prewarm_coordinator.wait_idle, 5)
 
     asyncio.run(_run())
 
@@ -843,17 +847,26 @@ def test_project_metadata_guards_schedule_and_unmounted_ui(
     assert app_instance._project_scan_warnings == ("warning",)
 
     busy = make_textual_app(project=True)
-    busy._busy = True
-    busy._active_job_action_id = "action-prewarm"
-    monkeypatch.setattr(busy._prewarm_coordinator, "cancel_active", lambda **_kwargs: False)
+    coordinator = busy._prewarm_coordinator
+    token = coordinator.token
+    cancellation = AnalysisCancellation()
+    assert coordinator.begin_job(token, cancellation)
+    assert coordinator.is_running
+
+    cancel_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        coordinator,
+        "cancel_active",
+        lambda **kwargs: cancel_calls.append(kwargs) or True,
+    )
     written: list[str] = []
     monkeypatch.setattr(busy, "_write_output", written.append)
 
-    def action() -> None:
-        raise AssertionError("a blocked replacement must not run")
-
-    busy._start_action("Run selected analyses", action, action_id="action-analyze")
-    assert written == ["Waiting for the background cache prewarm to stop before starting another action."]
+    busy._busy = True
+    busy._start_action("Run selected analyses", lambda: None, action_id="action-analyze")
+    assert cancel_calls == [{"wait": False}]
+    assert written == ["Another action is still running. Wait for it to finish first."]
+    coordinator.finish_job(cancellation)
 
 
 def test_prewarm_action_guards_stale_tokens_and_cancelled_writer(
@@ -865,13 +878,13 @@ def test_prewarm_action_guards_stale_tokens_and_cancelled_writer(
         get_enabled_analyzers_fn=_enabled_analyzers,
         prewarm_report_cache_fn=lambda *_args, **_kwargs: True,
     )
-    captured: list[Callable[..., object]] = []
+    captured: list[Callable[[], None]] = []
 
-    def capture_start(label: str, action_fn: Callable[..., object], **_kwargs: object) -> None:
-        del label
-        captured.append(action_fn)
+    def capture_thread(work: Callable[[], None], *, label: str, action_id: str) -> None:
+        del label, action_id
+        captured.append(work)
 
-    monkeypatch.setattr(app_instance, "_start_action", capture_start)
+    monkeypatch.setattr(app_instance, "_start_action_thread", capture_thread)
     token = app_instance._prewarm_coordinator.token
     app_instance._start_project_prewarm_action(
         app_instance._project_path,
@@ -883,10 +896,9 @@ def test_prewarm_action_guards_stale_tokens_and_cancelled_writer(
     stale_action = captured[0]
     app_instance._advance_project_generation()
     stale_action()
+    assert not app_instance._prewarm_coordinator.is_running
 
-    monkeypatch.undo()
     captured.clear()
-    monkeypatch.setattr(app_instance, "_start_action", capture_start)
     new_token = app_instance._prewarm_coordinator.token
     app_instance._start_project_prewarm_action(
         app_instance._project_path,
@@ -894,6 +906,7 @@ def test_prewarm_action_guards_stale_tokens_and_cancelled_writer(
         ("variables",),
         new_token,
     )
+    assert len(captured) == 1
     active_action = captured[0]
     coordinator = app_instance._prewarm_coordinator
     original_writer = coordinator.cache_writer

@@ -88,6 +88,25 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- The per-unit result cache key now uses datecode-based digests from the
+  parser (`SnapshotAdapter.unit_datecode_digest` and
+  `SnapshotAdapter.boundary_datecode_digest`) instead of fingerprint-based
+  `UnitSnapshotKey` and `ReferencedBoundaryFingerprint` computation. The
+  datecode digests hash the sorted effective datecodes of trusted declaration
+  revisions, avoiding source hashing and definition signature walking.
+  Measured 20x faster cache key computation on a real 35-program project
+  (49ms vs 995ms per program). The warm unit cache run is now 16% faster than
+  the warm parser-only run on GC.slproj (29.5s vs 35.1s), with the variables
+  analyzer alone dropping from 23.9s to 9.0s. Requires sattline-parser
+  2026.12.4 or later.
+- Background report-cache prewarm in the interactive shell no longer blocks
+  the UI. Prewarm runs on a daemon thread coordinated by `PrewarmCoordinator`
+  instead of through the busy-action path, so the toolbar, configuration
+  edits, analyzer selection, and target changes remain available while it
+  runs. Prewarm output is silent unless it reports issues; the success status
+  message is removed. Starting a user-initiated action cancels any active
+  prewarm without waiting, and configuration saves still advance the
+  generation token to cancel stale prewarm and schedule a fresh probe.
 - Interactive project open now moves target scanning, run-history loading,
   report probing, and stale-report prewarming off the UI thread. Prewarm runs
   in a short-lived child process, persists report-cache entries only, writes no

@@ -49,7 +49,6 @@ from sattlint.cli.entry import build_cli_parser
 from sattlint.config import DEFAULT_CONFIG
 from sattlint.config.types import ConfigDict
 from sattlint.core.timings import PhaseTiming
-from sattlint.parser_api import SnapshotProofState
 
 
 def _noop_run(context: AnalysisContext) -> Report:
@@ -96,27 +95,18 @@ class ReportDouble:
         return self._summary
 
 
-def _proven_project_run(*, unit_result_cache: object = None) -> tuple[MagicMock, MagicMock]:
-    """A duck-typed AnalyzerRun whose project proves a clean per-unit snapshot.
+def _trusted_datecode_run(*, unit_result_cache: object = None) -> tuple[MagicMock, MagicMock]:
+    """A duck-typed AnalyzerRun whose unit and boundary datecodes are trusted.
 
     Returns the run double and the SnapshotAdapter double that
     ``_unit_cache_coordinates`` must be patched with.
     """
     project = MagicMock()
-    revision = MagicMock()
-    revision.proof_state = SnapshotProofState.PROVEN
-    project.snapshot_revision = revision
     project.source_snapshots = {}
 
     adapter = MagicMock()
-    unit_snapshot = MagicMock()
-    unit_snapshot.digest = "unit-snapshot-digest"
-    adapter.unit_snapshot_key.return_value = unit_snapshot
-    boundary = MagicMock()
-    boundary.sha256 = "boundary-digest"
-    boundary.missing_definition_keys = ()
-    boundary.untrusted_definition_keys = ()
-    adapter.referenced_boundary.return_value = boundary
+    adapter.unit_datecode_digest.return_value = "unit-snapshot-digest"
+    adapter.boundary_datecode_digest.return_value = "boundary-digest"
 
     graph = MagicMock()
     graph.project = project
@@ -202,45 +192,54 @@ class TestIcfDigestGaps:
 
 
 class TestUnitCacheCoordinateGates:
-    def test_returns_none_without_a_snapshot_revision(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_returns_none_when_the_unit_datecode_digest_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-        run, adapter = _proven_project_run()
-        run.graph.project.snapshot_revision = None
+        run, adapter = _trusted_datecode_run()
+        adapter.unit_datecode_digest.return_value = None
 
         assert _coordinates(run, adapter, _make_spec()) is None
 
-    def test_returns_none_for_an_unproven_snapshot_revision(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_returns_none_when_the_boundary_datecode_digest_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-        run, adapter = _proven_project_run()
-        run.graph.project.snapshot_revision.proof_state = SnapshotProofState.UNPROVEN
+        run, adapter = _trusted_datecode_run()
+        adapter.boundary_datecode_digest.return_value = None
 
         assert _coordinates(run, adapter, _make_spec()) is None
 
     def test_returns_none_when_the_snapshot_lookup_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-        run, adapter = _proven_project_run()
+        run, adapter = _trusted_datecode_run()
         run.graph.program_name_for.side_effect = KeyError("Main")
 
         assert _coordinates(run, adapter, _make_spec()) is None
 
-    def test_returns_none_when_the_boundary_has_missing_definitions(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_returns_none_for_target_graph_scope_when_the_boundary_datecode_digest_is_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-        run, adapter = _proven_project_run()
-        adapter.referenced_boundary.return_value.missing_definition_keys = ("MissingMod",)
+        run, adapter = _trusted_datecode_run()
+        adapter.boundary_datecode_digest.return_value = None
 
-        assert _coordinates(run, adapter, _make_spec()) is None
+        assert _coordinates(run, adapter, _make_spec(input_scope=AnalyzerInputScope.TARGET_GRAPH)) is None
 
-    def test_returns_none_when_the_boundary_has_untrusted_definitions(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_computes_coordinates_for_unit_scope_when_the_boundary_datecode_digest_is_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """UNIT scope reads no dependency boundary, so a None boundary digest does not fail closed."""
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-        run, adapter = _proven_project_run()
-        adapter.referenced_boundary.return_value.untrusted_definition_keys = ("UntrustedMod",)
+        run, adapter = _trusted_datecode_run()
+        adapter.boundary_datecode_digest.return_value = None
 
-        assert _coordinates(run, adapter, _make_spec()) is None
+        coords = _coordinates(run, adapter, _make_spec(input_scope=AnalyzerInputScope.UNIT))
+
+        assert coords is not None
+        assert coords[0] == "Main"
+        assert coords[1] == "unit-snapshot-digest"
 
     def test_computes_coordinates_when_no_artifacts_are_declared(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """No artifact is declared, so no artifact digest may be computed."""
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-        run, adapter = _proven_project_run()
+        run, adapter = _trusted_datecode_run()
 
         coords = _coordinates(run, adapter, _make_spec(input_artifacts=()))
 
@@ -269,7 +268,7 @@ class TestAnalyzeJobUnitResultCache:
         )
         cache = MagicMock()
         cache.load.return_value = record
-        run, adapter = _proven_project_run(unit_result_cache=cache)
+        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
         run.specs = {spec.key: spec}
 
         with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
@@ -292,7 +291,7 @@ class TestAnalyzeJobUnitResultCache:
         spec = _make_spec()
         cache = MagicMock()
         cache.load.return_value = None
-        run, adapter = _proven_project_run(unit_result_cache=cache)
+        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
         run.specs = {spec.key: spec}
 
         report = ReportDouble(summary="fresh summary", issues=[Issue(kind="unused", message="fresh issue")])
