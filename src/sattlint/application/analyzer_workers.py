@@ -16,6 +16,7 @@ traversal.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from sattlint.parser_api import BasePicture
 from ..analyzers import registry as analysis_dispatch_module
 from ..analyzers.framework import (
     AnalysisContext,
+    AnalyzerInputArtifact,
     AnalyzerInputScope,
     AnalyzerOutputGranularity,
     AnalyzerSpec,
@@ -38,8 +40,9 @@ from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
 from ..core.timings import PhaseTiming
 from ..models.project_graph import ProjectGraph
-from ..parser_api import SnapshotAdapter, SnapshotProofState
+from ..parser_api import SattLineProgram, SattLineProject, SnapshotAdapter, SnapshotProofState
 from ..project import cache as report_cache_module
+from ..project.support import configured_icf_files
 from ..reporting.target_report import normalize_report_target_name
 from .checks_results import ChecksAnalyzerResult, ReportDetail
 from .findings import extract_report_findings
@@ -137,6 +140,90 @@ def _rewrite_typedef_issue_paths(report: object, base_picture: BasePicture) -> N
             setattr(report, attr, rewrite_typedef_paths(cast(list[object], items), base_picture))
 
 
+def _graphics_companion_digest(project: SattLineProject, program: SattLineProgram) -> str | None:
+    """SHA-256 of the unit's graphics companion file, or ``None`` when absent.
+
+    The companion path is derived from the program's source path and recorded
+    graphics extension, mirroring the parser's own derivation. The content
+    proof comes from the project's recorded source snapshots, so no disk read
+    is needed. Returns ``None`` when the companion was not loaded or its
+    snapshot is unavailable (fail closed).
+    """
+    if program.graphics is None or program.source_path is None:
+        return None
+    extension = program.format.graphics_ext
+    if extension is None:
+        suffix = program.source_path.suffix.lower()
+        if suffix == ".s":
+            extension = ".g"
+        elif suffix == ".x":
+            extension = ".y"
+        else:
+            return None
+    try:
+        companion_path = program.source_path.with_suffix(extension)
+    except ValueError:
+        return None
+    snapshot = project.source_snapshots.get(companion_path)
+    return snapshot.sha256 if snapshot is not None else None
+
+
+def _distribution_companion_digest(project: SattLineProject, program: SattLineProgram) -> str | None:
+    """SHA-256 of the unit's distribution companion file, or ``None`` when absent."""
+    if program.distribution_path is None:
+        return None
+    snapshot = project.source_snapshots.get(program.distribution_path)
+    return snapshot.sha256 if snapshot is not None else None
+
+
+def _icf_digest(cfg: ConfigDict) -> str | None:
+    """Combined SHA-256 over all configured ICF files, or ``None`` when none exist.
+
+    The digest covers both file paths and content bytes, so adding, removing,
+    or editing any ICF file changes the digest. This is a project-level
+    artifact: the same digest applies to every unit.
+    """
+    _icf_dir, icf_files = configured_icf_files(cfg)
+    if not icf_files:
+        return None
+    hasher = hashlib.sha256()
+    for path in sorted(icf_files):
+        hasher.update(str(path).encode("utf-8"))
+        try:
+            hasher.update(path.read_bytes())
+        except OSError:
+            return None
+    return hasher.hexdigest()
+
+
+def _invocation_path_digest(project: SattLineProject, unit_name: str) -> str | None:
+    """SHA-256 over the unit's module-type instantiation graph edges.
+
+    Covers invocation paths (source, target, instance name, module path) and
+    parameter mappings that findings reference. Returns ``None`` when the
+    graph cannot be computed (fail closed).
+    """
+    try:
+        graph = project.moduletype_instantiation_graph(unit_name)
+    except (KeyError, ValueError, TypeError, AttributeError, OSError):
+        return None
+    hasher = hashlib.sha256()
+    for edge in sorted(graph.edges, key=lambda e: (e.source_key, e.target_key or "", e.instance_name, e.module_path)):
+        hasher.update(edge.source_key.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update((edge.target_key or "").encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(edge.instance_name.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(edge.moduletype_name.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(":".join(edge.module_path).encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(b"1" if edge.resolved else b"0")
+        hasher.update(b"\0")
+    return hasher.hexdigest()
+
+
 def _unit_cache_coordinates(
     run: AnalyzerRun,
     spec: AnalyzerSpec,
@@ -149,6 +236,11 @@ def _unit_cache_coordinates(
     granularity, its scope is PROJECT, the parser project has no proven
     snapshot revision, or the referenced boundary has missing or untrusted
     definitions (fail closed: never serve a stale result).
+
+    Artifact digests (sidecar, graphics, distribution, ICF, invocation paths)
+    are computed only when the analyzer declares the corresponding artifact in
+    ``input_artifacts``. This is the scope-aware invalidation: an edit to an
+    artifact the analyzer does not read does not change its cache key.
     """
 
     # The per-unit result cache is opt-in for the vertical slice. Set
@@ -183,10 +275,42 @@ def _unit_cache_coordinates(
     if boundary.missing_definition_keys or boundary.untrusted_definition_keys:
         return None
 
+    # Compute artifact digests only for artifacts the analyzer declares.
+    # compute_unit_result_cache_key includes each digest in the key payload
+    # only when the matching artifact is in spec.input_artifacts, so passing
+    # None for undeclared artifacts is safe and avoids unnecessary work.
+    artifacts: set[AnalyzerInputArtifact] = set(getattr(spec, "input_artifacts", ()))
+    program = project.get(unit_name)
+
+    sidecar_digest: str | None = None
+    if AnalyzerInputArtifact.SIDECAR in artifacts:
+        sidecar_digest = adapter.sidecar_fingerprint(unit_name).sha256
+
+    graphics_digest: str | None = None
+    if AnalyzerInputArtifact.GRAPHICS in artifacts:
+        graphics_digest = _graphics_companion_digest(project, program)
+
+    distribution_digest: str | None = None
+    if AnalyzerInputArtifact.DISTRIBUTION in artifacts:
+        distribution_digest = _distribution_companion_digest(project, program)
+
+    icf_digest: str | None = None
+    if AnalyzerInputArtifact.ICF in artifacts:
+        icf_digest = _icf_digest(run.cfg)
+
+    invocation_path_digest: str | None = None
+    if AnalyzerInputArtifact.INVOCATION_PATHS in artifacts:
+        invocation_path_digest = _invocation_path_digest(project, unit_name)
+
     entry_digest = compute_unit_result_cache_key(
         spec,
         unit_snapshot_digest=unit_snapshot.digest,
         referenced_boundary_digest=boundary.sha256,
+        sidecar_digest=sidecar_digest,
+        graphics_digest=graphics_digest,
+        distribution_digest=distribution_digest,
+        icf_digest=icf_digest,
+        invocation_path_digest=invocation_path_digest,
     )
     return (unit_name, unit_snapshot.digest, entry_digest)
 

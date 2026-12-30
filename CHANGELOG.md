@@ -23,7 +23,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   findings. The first migrated analyzer is `variables`. Entries use the same
   signed-envelope, restricted-unpickler, and atomic-write discipline as the
   report cache. `--no-cache` bypasses both the report cache and the per-unit
-  result cache.
+  result cache. The cache key includes artifact-specific digests (sidecar,
+  graphics, distribution, ICF, invocation paths) only when the analyzer
+  declares the corresponding input artifact, so an edit to an artifact an
+  analyzer does not read does not invalidate its entries.
 - `sattlint analyze --prewarm` populates the per-unit result cache without
   writing a run record. It runs all selected analyzers, writes cache entries,
   and exits, which is useful for CI warm-up or pre-populating a cache before

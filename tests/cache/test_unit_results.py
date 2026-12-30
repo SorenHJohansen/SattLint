@@ -138,6 +138,193 @@ class TestComputeUnitResultCacheKey:
         )
         assert key1 != key2
 
+    def test_graphics_digest_ignored_when_not_declared(self) -> None:
+        spec = _make_spec(input_artifacts=())
+        key1 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            graphics_digest="gfx1",
+        )
+        key2 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            graphics_digest="gfx2",
+        )
+        assert key1 == key2
+
+    def test_distribution_digest_included_when_declared(self) -> None:
+        spec = _make_spec(input_artifacts=(AnalyzerInputArtifact.DISTRIBUTION,))
+        key1 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            distribution_digest="dist1",
+        )
+        key2 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            distribution_digest="dist2",
+        )
+        assert key1 != key2
+
+    def test_distribution_digest_ignored_when_not_declared(self) -> None:
+        spec = _make_spec(input_artifacts=())
+        key1 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            distribution_digest="dist1",
+        )
+        key2 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            distribution_digest="dist2",
+        )
+        assert key1 == key2
+
+    def test_icf_digest_included_when_declared(self) -> None:
+        spec = _make_spec(input_artifacts=(AnalyzerInputArtifact.ICF,))
+        key1 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            icf_digest="icf1",
+        )
+        key2 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            icf_digest="icf2",
+        )
+        assert key1 != key2
+
+    def test_icf_digest_ignored_when_not_declared(self) -> None:
+        spec = _make_spec(input_artifacts=())
+        key1 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            icf_digest="icf1",
+        )
+        key2 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            icf_digest="icf2",
+        )
+        assert key1 == key2
+
+    def test_invocation_path_digest_included_when_declared(self) -> None:
+        spec = _make_spec(input_artifacts=(AnalyzerInputArtifact.INVOCATION_PATHS,))
+        key1 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            invocation_path_digest="inv1",
+        )
+        key2 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            invocation_path_digest="inv2",
+        )
+        assert key1 != key2
+
+    def test_invocation_path_digest_ignored_when_not_declared(self) -> None:
+        spec = _make_spec(input_artifacts=())
+        key1 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            invocation_path_digest="inv1",
+        )
+        key2 = compute_unit_result_cache_key(
+            spec,
+            unit_snapshot_digest="abc123",
+            invocation_path_digest="inv2",
+        )
+        assert key1 == key2
+
+    def test_scope_aware_invalidation_sidecar_change_only_affects_sidecar_analyzers(self) -> None:
+        """Changing the sidecar digest invalidates only analyzers declaring SIDECAR."""
+        sidecar_spec = _make_spec(key="with-sidecar", input_artifacts=(AnalyzerInputArtifact.SIDECAR,))
+        plain_spec = _make_spec(key="without-sidecar", input_artifacts=())
+
+        # Baseline: same unit, same sidecar
+        base_sidecar = compute_unit_result_cache_key(
+            sidecar_spec, unit_snapshot_digest="unit1", sidecar_digest="side-v1"
+        )
+        base_plain = compute_unit_result_cache_key(plain_spec, unit_snapshot_digest="unit1", sidecar_digest="side-v1")
+
+        # Sidecar changes
+        changed_sidecar = compute_unit_result_cache_key(
+            sidecar_spec, unit_snapshot_digest="unit1", sidecar_digest="side-v2"
+        )
+        changed_plain = compute_unit_result_cache_key(
+            plain_spec, unit_snapshot_digest="unit1", sidecar_digest="side-v2"
+        )
+
+        assert base_sidecar != changed_sidecar, "SIDECAR analyzer must miss on sidecar change"
+        assert base_plain == changed_plain, "non-SIDECAR analyzer must not miss on sidecar change"
+
+    def test_scope_aware_invalidation_graphics_change_only_affects_graphics_analyzers(self) -> None:
+        """Changing the graphics digest invalidates only analyzers declaring GRAPHICS."""
+        graphics_spec = _make_spec(key="with-graphics", input_artifacts=(AnalyzerInputArtifact.GRAPHICS,))
+        plain_spec = _make_spec(key="without-graphics", input_artifacts=())
+
+        base_graphics = compute_unit_result_cache_key(
+            graphics_spec, unit_snapshot_digest="unit1", graphics_digest="gfx-v1"
+        )
+        base_plain = compute_unit_result_cache_key(plain_spec, unit_snapshot_digest="unit1", graphics_digest="gfx-v1")
+
+        changed_graphics = compute_unit_result_cache_key(
+            graphics_spec, unit_snapshot_digest="unit1", graphics_digest="gfx-v2"
+        )
+        changed_plain = compute_unit_result_cache_key(
+            plain_spec, unit_snapshot_digest="unit1", graphics_digest="gfx-v2"
+        )
+
+        assert base_graphics != changed_graphics, "GRAPHICS analyzer must miss on graphics change"
+        assert base_plain == changed_plain, "non-GRAPHICS analyzer must not miss on graphics change"
+
+    def test_scope_aware_invalidation_all_artifacts_independent(self) -> None:
+        """Each artifact digest independently affects only its declaring analyzers."""
+        all_artifacts = (
+            AnalyzerInputArtifact.SIDECAR,
+            AnalyzerInputArtifact.GRAPHICS,
+            AnalyzerInputArtifact.DISTRIBUTION,
+            AnalyzerInputArtifact.ICF,
+            AnalyzerInputArtifact.INVOCATION_PATHS,
+        )
+        full_spec = _make_spec(key="full", input_artifacts=all_artifacts)
+        empty_spec = _make_spec(key="empty", input_artifacts=())
+
+        def _key(spec: AnalyzerSpec, **overrides: str) -> str:
+            params: dict[str, str] = {
+                "sidecar_digest": "s1",
+                "graphics_digest": "g1",
+                "distribution_digest": "d1",
+                "icf_digest": "i1",
+                "invocation_path_digest": "p1",
+            }
+            params.update(overrides)
+            return compute_unit_result_cache_key(
+                spec,
+                unit_snapshot_digest="u1",
+                sidecar_digest=params["sidecar_digest"],
+                graphics_digest=params["graphics_digest"],
+                distribution_digest=params["distribution_digest"],
+                icf_digest=params["icf_digest"],
+                invocation_path_digest=params["invocation_path_digest"],
+            )
+
+        base_full = _key(full_spec)
+        base_empty = _key(empty_spec)
+
+        # Changing any single artifact must change the full spec key but not the empty spec key
+        for artifact_key in (
+            "sidecar_digest",
+            "graphics_digest",
+            "distribution_digest",
+            "icf_digest",
+            "invocation_path_digest",
+        ):
+            changed_full = _key(full_spec, **{artifact_key: "changed"})
+            changed_empty = _key(empty_spec, **{artifact_key: "changed"})
+            assert base_full != changed_full, f"full spec must miss when {artifact_key} changes"
+            assert base_empty == changed_empty, f"empty spec must not miss when {artifact_key} changes"
+
     def test_settings_fingerprint_affects_key(self) -> None:
         spec = _make_spec()
         key1 = compute_unit_result_cache_key(
