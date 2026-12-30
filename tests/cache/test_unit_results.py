@@ -6,10 +6,12 @@ import tempfile
 from pathlib import Path
 
 from sattlint.analyzers.framework import (
+    AnalysisContext,
     AnalyzerInputArtifact,
     AnalyzerInputScope,
     AnalyzerOutputGranularity,
     AnalyzerSpec,
+    Report,
 )
 from sattlint.cache import (
     CachedFinding,
@@ -18,6 +20,10 @@ from sattlint.cache import (
     unit_result_cache_generation,
 )
 from sattlint.findings.analysis import AnalysisFinding
+
+
+def _noop_run(context: AnalysisContext) -> Report:
+    raise NotImplementedError
 
 
 def _make_spec(
@@ -32,7 +38,7 @@ def _make_spec(
         key=key,
         name="Test analyzer",
         description="Test",
-        run=lambda ctx: None,  # type: ignore[return-value]
+        run=_noop_run,
         version="2026-12-25-test-1",
         input_scope=input_scope,
         output_granularity=output_granularity,

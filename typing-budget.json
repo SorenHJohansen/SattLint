@@ -643,6 +643,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "src/sattlint/cache/unit_results.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "src/sattlint/change_review/__init__.py": {
     "any": 0,
     "cast": 0,

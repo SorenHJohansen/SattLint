@@ -20,7 +20,6 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import cast
 
 from .. import cache as cache_module
 from .. import parser_api
@@ -64,7 +63,7 @@ class CachedFinding:
     message: str
     module_path: tuple[str, ...] = ()
     rule_id: str | None = None
-    severity: str | None = None
+    severity: Severity | None = None
     explanation: str | None = None
     suggestion: str | None = None
     file: str | None = None
@@ -80,7 +79,7 @@ class CachedFinding:
             message=finding.message,
             module_path=finding.module_path,
             rule_id=finding.rule_id,
-            severity=str(finding.severity) if finding.severity is not None else None,
+            severity=finding.severity,
             explanation=finding.explanation,
             suggestion=finding.suggestion,
             file=finding.file,
@@ -91,15 +90,12 @@ class CachedFinding:
         )
 
     def to_finding(self) -> AnalysisFinding:
-        severity: Severity | None = None
-        if self.severity is not None:
-            severity = cast(Severity, self.severity)
         return AnalysisFinding(
             kind=self.kind,
             message=self.message,
             module_path=self.module_path,
             rule_id=self.rule_id,
-            severity=severity,
+            severity=self.severity,
             explanation=self.explanation,
             suggestion=self.suggestion,
             file=self.file,

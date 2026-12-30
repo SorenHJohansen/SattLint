@@ -16,6 +16,7 @@ traversal.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from time import perf_counter
@@ -142,14 +143,28 @@ def _unit_cache_coordinates(
 ) -> tuple[str, str, str] | None:
     """Compute ``(unit_key, unit_snapshot_digest, entry_digest)`` for per-unit caching.
 
-    Returns ``None`` when per-unit caching does not apply: the analyzer does
-    not declare per-unit granularity, its scope is PROJECT, the parser project
-    has no proven snapshot revision, or the referenced boundary has missing or
-    untrusted definitions (fail closed: never serve a stale result).
+    Returns ``None`` when per-unit caching does not apply: the feature is not
+    enabled (``SATTLINT_UNIT_RESULT_CACHE``), the analyzer has not been
+    migrated (empty ``result_cache_version``), does not declare per-unit
+    granularity, its scope is PROJECT, the parser project has no proven
+    snapshot revision, or the referenced boundary has missing or untrusted
+    definitions (fail closed: never serve a stale result).
     """
-    if spec.output_granularity != AnalyzerOutputGranularity.PER_UNIT:
+
+    # The per-unit result cache is opt-in for the vertical slice. Set
+    # SATTLINT_UNIT_RESULT_CACHE=1 to enable it.
+    if os.environ.get("SATTLINT_UNIT_RESULT_CACHE", "").strip().casefold() not in {"1", "true", "yes", "on"}:
         return None
-    if spec.input_scope == AnalyzerInputScope.PROJECT:
+    # Use getattr with defaults so test mocks and older plugin specs that
+    # predate the cache metadata fields are treated as not cacheable.
+    result_cache_version = getattr(spec, "result_cache_version", "")
+    if not result_cache_version:
+        return None
+    output_granularity = getattr(spec, "output_granularity", AnalyzerOutputGranularity.PER_TARGET)
+    input_scope = getattr(spec, "input_scope", AnalyzerInputScope.PROJECT)
+    if output_granularity != AnalyzerOutputGranularity.PER_UNIT:
+        return None
+    if input_scope == AnalyzerInputScope.PROJECT:
         return None
 
     project = run.graph.project
