@@ -428,7 +428,6 @@ def test_incomplete_batch_falls_back_to_single_path_scope(
     assert StorageExpansionScope(paths=(missing_path,)) in calls[1:]
 
 
-@pytest.mark.timeout(120)
 def test_budget_truncated_full_expansion_reports_targeted_finding(tmp_path: Path) -> None:
     parity_path = _write_unit(tmp_path, "BudgetParity", _budget_truncated_source(10_000))
     base_picture, graph = load_target_project(parity_path)
