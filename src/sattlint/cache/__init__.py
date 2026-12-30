@@ -68,6 +68,29 @@ __all__ = [
     "snapshot_manifest",
 ]
 
+# Re-export unit result cache names for convenience.
+from .unit_results import (
+    UNIT_RESULT_CACHE_VERSION,
+    UNIT_RESULT_KEY_SCHEMA,
+    UNIT_RESULT_MODEL_VERSION,
+    CachedFinding,
+    UnitResultCache,
+    UnitResultRecord,
+    compute_unit_result_cache_key,
+    unit_result_cache_generation,
+)
+
+__all__ += [
+    "UNIT_RESULT_CACHE_VERSION",
+    "UNIT_RESULT_KEY_SCHEMA",
+    "UNIT_RESULT_MODEL_VERSION",
+    "CachedFinding",
+    "UnitResultCache",
+    "UnitResultRecord",
+    "compute_unit_result_cache_key",
+    "unit_result_cache_generation",
+]
+
 #: One manifest entry: the modification instant, the size, and the SHA-256 of the
 #: exact bytes the cached payload was built from.
 type ManifestEntry = tuple[int, int, str]
