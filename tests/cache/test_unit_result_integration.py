@@ -15,6 +15,11 @@ from sattlint.analyzers.framework import AnalyzerSpec
 from sattlint.cache import UnitResultCache, compute_unit_result_cache_key
 from sattlint.findings.analysis import AnalysisFinding
 
+# Test digests must stay filename-safe: UnitResultCache embeds the unit
+# snapshot digest in the entry filename, and characters such as ":" are
+# illegal in Windows filenames, which turns every warm hit into a miss there.
+# Production digests are plain hex; keep test digests colon-free too.
+
 
 def _variables_spec() -> AnalyzerSpec:
     specs = {s.key: s for s in build_default_analyzers()}
@@ -51,11 +56,11 @@ class TestWarmCacheSkip:
                 ),
             ]
 
-            unit_snapshot_digest = "sha256:abc123"
+            unit_snapshot_digest = "sha256-abc123"
             entry_digest = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=unit_snapshot_digest,
-                referenced_boundary_digest="sha256:boundary1",
+                referenced_boundary_digest="sha256-boundary1",
             )
 
             # Cold run: save to cache
@@ -102,8 +107,8 @@ class TestWarmCacheSkip:
             spec = _variables_spec()
 
             findings = [AnalysisFinding(kind="unused", message="test")]
-            old_digest = "sha256:old"
-            new_digest = "sha256:new"
+            old_digest = "sha256-old"
+            new_digest = "sha256-new"
 
             old_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=old_digest)
             new_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=new_digest)
@@ -133,17 +138,17 @@ class TestWarmCacheSkip:
             spec = _variables_spec()
 
             findings = [AnalysisFinding(kind="unused", message="test")]
-            unit_digest = "sha256:unit"
+            unit_digest = "sha256-unit"
 
             entry_v1 = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=unit_digest,
-                referenced_boundary_digest="sha256:boundary-v1",
+                referenced_boundary_digest="sha256-boundary-v1",
             )
             entry_v2 = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=unit_digest,
-                referenced_boundary_digest="sha256:boundary-v2",
+                referenced_boundary_digest="sha256-boundary-v2",
             )
 
             cache.save(
@@ -171,9 +176,9 @@ class TestWarmCacheSkip:
             spec = _variables_spec()
 
             units: dict[str, tuple[str, list[AnalysisFinding]]] = {
-                "Main": ("sha256:main-v1", [AnalysisFinding(kind="unused", message="main issue")]),
-                "Module1": ("sha256:mod1-v1", [AnalysisFinding(kind="magic_number", message="mod1 issue")]),
-                "Module2": ("sha256:mod2-v1", []),
+                "Main": ("sha256-main-v1", [AnalysisFinding(kind="unused", message="main issue")]),
+                "Module1": ("sha256-mod1-v1", [AnalysisFinding(kind="magic_number", message="mod1 issue")]),
+                "Module2": ("sha256-mod2-v1", []),
             }
 
             # Cold run: save all units
@@ -203,7 +208,7 @@ class TestWarmCacheSkip:
             assert warm_cache.misses == 0
 
             # Edit Module1: its digest changes, others unchanged
-            edited_digest = "sha256:mod1-v2"
+            edited_digest = "sha256-mod1-v2"
             edited_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=edited_digest)
             loaded = warm_cache.load(
                 spec,

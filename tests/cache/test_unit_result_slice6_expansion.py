@@ -15,6 +15,11 @@ from sattlint.analyzers.framework import AnalyzerSpec
 from sattlint.cache import UnitResultCache, compute_unit_result_cache_key
 from sattlint.findings.analysis import AnalysisFinding
 
+# Test digests must stay filename-safe: UnitResultCache embeds the unit
+# snapshot digest in the entry filename, and characters such as ":" are
+# illegal in Windows filenames, which turns every warm hit into a miss there.
+# Production digests are plain hex; keep test digests colon-free too.
+
 
 def _spec(key: str) -> AnalyzerSpec:
     specs = {s.key: s for s in build_default_analyzers()}
@@ -68,7 +73,7 @@ class TestDataflowCache:
             assert spec.result_cache_version == "1"
 
             cold_findings = _make_findings("dataflow.dead_overwrite")
-            digest = "sha256:dataflow-unit-v1"
+            digest = "sha256-dataflow-unit-v1"
             entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=digest)
 
             cache.save(
@@ -97,8 +102,8 @@ class TestDataflowCache:
             spec = _spec("dataflow")
 
             findings = _make_findings("dataflow.dead_overwrite")
-            old_digest = "sha256:dataflow-old"
-            new_digest = "sha256:dataflow-new"
+            old_digest = "sha256-dataflow-old"
+            new_digest = "sha256-dataflow-new"
 
             old_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=old_digest)
             new_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=new_digest)
@@ -131,7 +136,7 @@ class TestCyclomaticComplexityCache:
             assert spec.result_cache_version == "1"
 
             cold_findings = _make_findings("module.cyclomatic_complexity")
-            digest = "sha256:cyclo-unit-v1"
+            digest = "sha256-cyclo-unit-v1"
             entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=digest)
 
             cache.save(
@@ -160,8 +165,8 @@ class TestCyclomaticComplexityCache:
             spec = _spec("cyclomatic-complexity")
 
             findings = _make_findings("module.cyclomatic_complexity")
-            old_digest = "sha256:cyclo-old"
-            new_digest = "sha256:cyclo-new"
+            old_digest = "sha256-cyclo-old"
+            new_digest = "sha256-cyclo-new"
 
             old_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=old_digest)
             new_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=new_digest)
@@ -194,7 +199,7 @@ class TestCommentCodeCache:
             assert spec.result_cache_version == "1"
 
             cold_findings = _make_findings("comment_code")
-            digest = "sha256:comment-unit-v1"
+            digest = "sha256-comment-unit-v1"
             entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=digest)
 
             cache.save(
@@ -223,8 +228,8 @@ class TestCommentCodeCache:
             spec = _spec("comment-code")
 
             findings = _make_findings("comment_code")
-            old_digest = "sha256:comment-old"
-            new_digest = "sha256:comment-new"
+            old_digest = "sha256-comment-old"
+            new_digest = "sha256-comment-new"
 
             old_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=old_digest)
             new_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=new_digest)
@@ -257,11 +262,11 @@ class TestModuleLayoutCache:
             assert spec.result_cache_version == "1"
 
             cold_findings = _make_findings("module_layout.size_off_grid")
-            digest = "sha256:layout-unit-v1"
+            digest = "sha256-layout-unit-v1"
             entry = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=digest,
-                graphics_digest="sha256:graphics-v1",
+                graphics_digest="sha256-graphics-v1",
             )
 
             cache.save(
@@ -290,18 +295,18 @@ class TestModuleLayoutCache:
             spec = _spec("module-layout")
 
             findings = _make_findings("module_layout.size_off_grid")
-            old_digest = "sha256:layout-old"
-            new_digest = "sha256:layout-new"
+            old_digest = "sha256-layout-old"
+            new_digest = "sha256-layout-new"
 
             old_entry = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=old_digest,
-                graphics_digest="sha256:graphics-v1",
+                graphics_digest="sha256-graphics-v1",
             )
             new_entry = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=new_digest,
-                graphics_digest="sha256:graphics-v1",
+                graphics_digest="sha256-graphics-v1",
             )
 
             cache.save(
@@ -328,17 +333,17 @@ class TestModuleLayoutCache:
             spec = _spec("module-layout")
 
             findings = _make_findings("module_layout.size_off_grid")
-            unit_digest = "sha256:layout-unit"
+            unit_digest = "sha256-layout-unit"
 
             entry_g1 = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=unit_digest,
-                graphics_digest="sha256:graphics-v1",
+                graphics_digest="sha256-graphics-v1",
             )
             entry_g2 = compute_unit_result_cache_key(
                 spec,
                 unit_snapshot_digest=unit_digest,
-                graphics_digest="sha256:graphics-v2",
+                graphics_digest="sha256-graphics-v2",
             )
 
             cache.save(
@@ -374,8 +379,8 @@ class TestMultipleUnitsIndependentEntries:
                 spec = _spec(analyzer_key)
 
                 units: dict[str, str] = {
-                    "Main": "sha256:main-v1",
-                    "Module1": "sha256:mod1-v1",
+                    "Main": "sha256-main-v1",
+                    "Module1": "sha256-mod1-v1",
                 }
 
                 for unit_key, digest in units.items():
@@ -389,7 +394,7 @@ class TestMultipleUnitsIndependentEntries:
                     )
 
                 # Edit Module1 only
-                edited_digest = "sha256:mod1-v2"
+                edited_digest = "sha256-mod1-v2"
                 edited_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=edited_digest)
                 loaded = cache.load(
                     spec,
