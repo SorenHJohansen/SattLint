@@ -48,6 +48,12 @@ class AnalyzerSpecTemplate:
     input_artifacts: tuple[AnalyzerInputArtifact, ...] = ()
     #: Per-unit result cache version marker, separate from ``version``.
     result_cache_version: str = ""
+    #: Minimum analyzer runtime in milliseconds below which the per-unit result
+    #: cache is bypassed. When 0.0 (default), the cache is always used for
+    #: eligible analyzers. When positive, the analyzer declares that its
+    #: typical runtime is below this threshold and cache key computation
+    #: overhead would exceed the analyzer runtime, so the cache is skipped.
+    min_cache_runtime_ms: float = 0.0
 
 
 def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
@@ -282,6 +288,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             input_artifacts=(AnalyzerInputArtifact.GRAPHICS,),
             result_cache_version="1",
+            min_cache_runtime_ms=500.0,
             kinds=(
                 "module_layout.invalid_clipping",
                 "module_layout.origo_not_centered_or_corner",
@@ -539,6 +546,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             result_cache_version="1",
+            min_cache_runtime_ms=500.0,
             default_severity="info",
             kinds=("comment_code",),
             category="correctness",
@@ -645,6 +653,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             result_cache_version="1",
+            min_cache_runtime_ms=500.0,
             default_severity="info",
             kinds=(
                 "module.cyclomatic_complexity",
