@@ -1983,9 +1983,9 @@
   "tests/app/test_app_textual_shell.py": {
     "any": 0,
     "cast": 0,
-    "object": 3,
+    "object": 6,
     "pyright": 1,
-    "type_ignore": 1
+    "type_ignore": 7
   },
   "tests/app/test_app_textual_snapshots.py": {
     "any": 1,
@@ -2669,6 +2669,13 @@
   "tests/helpers/project_loading.py": {
     "any": 0,
     "cast": 1,
+    "object": 1,
+    "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/helpers/stdin_mock.py": {
+    "any": 0,
+    "cast": 0,
     "object": 1,
     "pyright": 0,
     "type_ignore": 0

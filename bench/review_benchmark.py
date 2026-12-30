@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -354,7 +355,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(json.dumps(document, sort_keys=True))
-        return 0 if not DEFAULT_REVIEW_BUDGET.failures(result) else 1
+        failures = DEFAULT_REVIEW_BUDGET.failures(result)
+        for failure in failures:
+            print(f"BUDGET FAILURE: {failure}", file=sys.stderr)
+        return 0 if not failures else 1
     finally:
         if temporary_work_dir and not args.keep_work_dir:
             shutil.rmtree(work_dir, ignore_errors=True)

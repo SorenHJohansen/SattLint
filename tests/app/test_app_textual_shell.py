@@ -8,11 +8,13 @@ import contextlib
 import logging
 import os
 import select
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from textual.css.query import NoMatches
@@ -546,6 +548,195 @@ def test_textual_no_project_gates_analyze_setup_and_results() -> None:
     asyncio.run(_run())
 
 
+# Platform-specific constants. Pyright narrows types inside os.name guards,
+# so POSIX-only APIs are safe inside the else branch. See
+# src/sattlint/application/cancellation.py for the production pattern.
+if os.name == "nt":
+    _SIGKILL: signal.Signals = signal.SIGTERM
+    _POLLHUP: int = 0
+    _POLLERR: int = 0
+    _POLLIN: int = 0
+else:
+    _SIGKILL = signal.SIGKILL
+    _POLLHUP = select.POLLHUP
+    _POLLERR = select.POLLERR
+    _POLLIN = select.POLLIN
+
+
+# Tests that patch select.poll require the attribute to exist. On Windows,
+# select.poll does not exist, so these tests are skipped.
+_requires_poll = pytest.mark.skipif(os.name == "nt", reason="select.poll is POSIX-only")
+
+
+def test_watch_stdin_for_eof_returns_on_win32() -> None:
+    """The watcher returns immediately on Windows."""
+    with patch.object(os, "name", "nt"):
+        app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
+        app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
+
+
+def test_watch_stdin_for_eof_returns_on_fileno_error() -> None:
+    """The watcher returns when stdin.fileno() raises."""
+    with (
+        patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", side_effect=OSError("bad fd")),
+    ):
+        app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
+        app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
+
+
+@_requires_poll
+def test_watch_stdin_for_eof_returns_on_poll_error() -> None:
+    """The watcher returns when poller.poll() raises OSError."""
+
+    class _FailingPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            raise OSError("poll failed")
+
+    with (
+        patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_FailingPoller()),
+    ):
+        app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
+        app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
+
+
+@_requires_poll
+def test_watch_stdin_for_eof_exits_on_pollhup() -> None:
+    """The watcher calls app.exit() when POLLHUP is detected."""
+    exit_calls: list[bool] = []
+
+    class _HupPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            return [(0, _POLLHUP)]
+
+    with (
+        patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_HupPoller()),
+    ):
+
+        class _App:
+            def call_from_thread(self, fn: object) -> None:
+                exit_calls.append(True)
+
+            def exit(self) -> None:
+                pass
+
+        app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
+    assert exit_calls == [True]
+
+
+@_requires_poll
+def test_watch_stdin_for_eof_exits_on_pollerr() -> None:
+    """The watcher calls app.exit() when POLLERR is detected."""
+    exit_calls: list[bool] = []
+
+    class _ErrPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            return [(0, _POLLERR)]
+
+    with (
+        patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_ErrPoller()),
+    ):
+
+        class _App:
+            def call_from_thread(self, fn: object) -> None:
+                exit_calls.append(True)
+
+            def exit(self) -> None:
+                pass
+
+        app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
+    assert exit_calls == [True]
+
+
+@_requires_poll
+def test_watch_stdin_for_eof_continues_on_non_hup_events() -> None:
+    """The watcher keeps polling when events don't include POLLHUP/POLLERR.
+
+    Covers the loop-continue branch arcs: for-loop iterates without matching,
+    then while-loop polls again.
+    """
+    exit_calls: list[bool] = []
+    poll_count = 0
+
+    class _MixedPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            nonlocal poll_count
+            poll_count += 1
+            if poll_count == 1:
+                return [(0, _POLLIN)]
+            return [(0, _POLLHUP)]
+
+    with (
+        patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_MixedPoller()),
+    ):
+
+        class _App:
+            def call_from_thread(self, fn: object) -> None:
+                exit_calls.append(True)
+
+            def exit(self) -> None:
+                pass
+
+        app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
+    assert exit_calls == [True]
+    assert poll_count == 2
+
+
+def _set_pdeathsig() -> None:
+    """Kill the child when the parent dies (prevents orphaned processes)."""
+    if os.name == "nt":
+        return
+    import ctypes  # noqa: PLC0415
+
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)
+    pr_set_pdeathsig = 1
+    libc.prctl(pr_set_pdeathsig, _SIGKILL, 0, 0, 0)
+
+
+def _cleanup_pty_process(process: subprocess.Popen[bytes], master: int) -> None:
+    """Kill the process group and close the PTY master."""
+    if process.poll() is None:
+        if os.name == "nt":
+            process.terminate()
+        else:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt":
+                process.kill()
+            else:
+                try:
+                    os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    process.kill()
+            process.wait(timeout=5)
+    os.close(master)
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
@@ -595,6 +786,7 @@ def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
             cwd=tmp_path,
             close_fds=True,
             start_new_session=True,
+            preexec_fn=_set_pdeathsig,
         )
     finally:
         os.close(slave)
@@ -613,13 +805,7 @@ def test_textual_shell_does_not_crash_within_window(tmp_path: Path) -> None:
             f"sattlint exited with code {process.poll()} within {window_seconds}s (crashed during Textual startup)"
         )
     finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-        os.close(master)
+        _cleanup_pty_process(process, master)
 
 
 def test_textual_no_content_clipped_outside_visible_area() -> None:
