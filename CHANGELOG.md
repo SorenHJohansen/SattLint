@@ -10,6 +10,20 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- Analyzer metadata now carries input scope, output granularity, and input
+  artifact declarations. Each built-in analyzer declares how much of the
+  project it reads (`unit`, `closure`, `target-graph`, `project`), whether its
+  findings are attributable to one unit or aggregated per target, and which
+  external artifacts (sidecar, graphics, distribution, ICF, root listing,
+  invocation paths) participate in cache invalidation. Plugins default to the
+  conservative `project` scope until they declare narrower inputs.
+- A per-unit analyzer result cache stores one entry per analyzer per unit,
+  keyed on the parser's snapshot digests. A warm fresh process skips an
+  analyzer for units whose inputs have not changed, returning byte-identical
+  findings. The first migrated analyzer is `variables`. Entries use the same
+  signed-envelope, restricted-unpickler, and atomic-write discipline as the
+  report cache. `--no-cache` bypasses both the report cache and the per-unit
+  result cache.
 - Analyzer metadata now carries an advisory slow marker for analyzers with a
   noticeably longer measured runtime. No built-in analyzer is currently marked
   slow; the workspace-wide checks were evaluated individually and measured times
