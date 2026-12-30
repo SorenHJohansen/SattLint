@@ -598,6 +598,7 @@ def test_watch_stdin_for_eof_returns_on_poll_error() -> None:
 
     with (
         patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", return_value=0),
         patch.object(select, "poll", return_value=_FailingPoller()),
     ):
         app = SimpleNamespace(call_from_thread=lambda *args: None, exit=lambda: None)
