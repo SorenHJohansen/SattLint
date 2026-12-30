@@ -107,6 +107,7 @@ def collect_checks_result(
     emit_output: Callable[[str], None] | None = None,
     progress: ProgressCallback | None = None,
     report_detail: ReportDetail = "full",
+    cache_read_only: bool = False,
 ) -> checks_module.ChecksRunResult:
     """Run checks without emitting the human-readable report to stdout."""
     return checks_module.collect_run_checks_result(
@@ -123,4 +124,5 @@ def collect_checks_result(
         emit_output=emit_output,
         progress=progress,
         report_detail=report_detail,
+        cache_read_only=cache_read_only,
     )

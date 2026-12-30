@@ -561,8 +561,8 @@
   },
   "src/sattlint/application/checks.py": {
     "any": 3,
-    "cast": 3,
-    "object": 6,
+    "cast": 5,
+    "object": 8,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -640,6 +640,13 @@
     "any": 0,
     "cast": 0,
     "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "src/sattlint/cache/unit_results.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 3,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -765,7 +772,7 @@
   "src/sattlint/config/analysis.py": {
     "any": 0,
     "cast": 0,
-    "object": 39,
+    "object": 41,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2127,6 +2134,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/test_unit_cache_coordinates.py": {
+    "any": 10,
+    "cast": 5,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/app/test_update_check.py": {
     "any": 0,
     "cast": 0,
@@ -2275,6 +2289,34 @@
     "type_ignore": 0
   },
   "tests/cache/test_report_cache_payload.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_unit_result_coverage_gaps.py": {
+    "any": 4,
+    "cast": 7,
+    "object": 10,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_unit_result_edit_matrix.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 1,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_unit_result_eviction.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 11,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_unit_result_modes.py": {
     "any": 0,
     "cast": 0,
     "object": 0,

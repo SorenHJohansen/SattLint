@@ -22,7 +22,7 @@ from ..analyzers.shared.instance_paths import (
     rewrite_typedef_paths,
     scoped_analysis_basepicture,
 )
-from ..cache import AnalysisReportCache, CacheManifest, ManifestSnapshot, get_cache_dir_or_none
+from ..cache import AnalysisReportCache, CacheManifest, ManifestSnapshot, UnitResultCache, get_cache_dir_or_none
 from ..cache.decoding import as_object_mapping, as_sequence
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
@@ -79,6 +79,9 @@ class TargetExecution:
     progress: ProgressCallback | None = None
     #: How much of each analyzer's report the run emits and records.
     report_detail: ReportDetail = "full"
+    #: Per-unit result cache for analyzers that declare per-unit granularity.
+    #: ``None`` when ``--no-cache`` is active or the cache directory is unusable.
+    unit_result_cache: UnitResultCache | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -628,6 +631,7 @@ def execute_target(
         specs={spec.key: spec for spec in execution.per_target_analyzers},
         report_detail=execution.report_detail,
         snapshot_cache=snapshot_cache,
+        unit_result_cache=execution.unit_result_cache,
     )
     executions = _iter_analyzer_executions(
         run,
