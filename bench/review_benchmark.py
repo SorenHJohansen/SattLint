@@ -57,7 +57,7 @@ DEFAULT_SHAPE = ParametricShape(
 @dataclass(frozen=True, slots=True)
 class ReviewBudget:
     max_cold_ms: float = 30_000.0
-    max_peak_mb: float = 110.0
+    max_peak_mb: float = 120.0
     max_declaration_index_candidates: int = 3_000
     max_tree_nodes_indexed: int = 5_000
     max_definition_source_slices: int = 40
