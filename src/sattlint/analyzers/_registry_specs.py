@@ -42,6 +42,7 @@ def build_default_analyzers() -> list[AnalyzerSpec]:
             output_granularity=template.output_granularity,
             input_artifacts=template.input_artifacts,
             result_cache_version=template.result_cache_version,
+            min_cache_runtime_ms=template.min_cache_runtime_ms,
         )
         for template in default_spec_templates()
     ]

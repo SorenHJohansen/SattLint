@@ -428,3 +428,57 @@ class TestUnitCacheCoordinatesWiring:
             result_cache_version=spec.result_cache_version,
         )
         assert analyzer_workers._unit_cache_coordinates(run, spec) is None
+
+    def test_returns_none_when_min_cache_runtime_ms_positive(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Analyzers declaring a positive min_cache_runtime_ms bypass the cache."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run = MagicMock()
+        spec = _make_spec()
+        spec = AnalyzerSpec(
+            key=spec.key,
+            name=spec.name,
+            description=spec.description,
+            run=spec.run,
+            version=spec.version,
+            input_scope=spec.input_scope,
+            output_granularity=spec.output_granularity,
+            input_artifacts=spec.input_artifacts,
+            result_cache_version=spec.result_cache_version,
+            min_cache_runtime_ms=500.0,
+        )
+        assert analyzer_workers._unit_cache_coordinates(run, spec) is None
+
+    def test_caches_when_min_cache_runtime_ms_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Analyzers with min_cache_runtime_ms=0.0 (default) use the cache normally."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+
+        project = MagicMock()
+        adapter = MagicMock()
+        adapter.unit_datecode_digest.return_value = "unit-snap-digest"
+        adapter.boundary_datecode_digest.return_value = "boundary-sha"
+
+        program = MagicMock()
+        program.graphics = None
+        program.distribution_path = None
+        project.get.return_value = program
+        project.source_snapshots = {}
+
+        graph = MagicMock()
+        graph.project = project
+        graph.program_name_for.return_value = "Main"
+
+        context = MagicMock()
+        context.base_picture = MagicMock()
+
+        run = MagicMock()
+        run.graph = graph
+        run.context = context
+        run.cfg = {}
+
+        spec = _make_spec()
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is not None
+        assert result[0] == "Main"

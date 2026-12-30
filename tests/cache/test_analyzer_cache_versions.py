@@ -25,10 +25,11 @@ from sattlint.analyzers._registry_spec_templates import default_spec_templates
 
 _ANALYZERS_ROOT = Path(__file__).resolve().parents[2] / "src" / "sattlint" / "analyzers"
 
-#: Modules that only wire analyzers together or describe their findings.
-#: Rewriting a description, adding a template entry, or relabelling a finding
-#: kind does not change what an analyzer reports, so none of them invalidates a
-#: cached report.
+#: Modules that only wire analyzers together, describe their findings, or
+#: define shared framework types. Rewriting a description, adding a template
+#: entry, relabelling a finding kind, or adding a metadata field to
+#: ``AnalyzerSpec`` does not change what an analyzer reports, so none of them
+#: invalidates a cached report.
 _WIRING_FILES = frozenset(
     {
         "_registry_dispatch.py",
@@ -38,6 +39,7 @@ _WIRING_FILES = frozenset(
         "catalog.py",
         "dispatch.py",
         "plugin.py",
+        "framework/__init__.py",
         "framework/_cache_metadata.py",
     }
 )
@@ -56,63 +58,63 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-12-26-contract-scope-batch-1",
-        "a140cf2e40bf22fbb9bf4d023a590c6acec863ee861780236ff07340d2747d3b",
+        "2be2e16c217015da7fe50731cb2b4e6966de76beb55f7307f567c8db39f91e6d",
     ),
     "comment-code": (
         "2026-12-26-comment-code-ast-1",
-        "90b866590a3e19a1f99a79e7172179821487aa6ac1baeece154e5a9bf1cc00fe",
+        "6c0c5b7ff00ee39e6a8ad77ac361a1d5179cf6ba811d1333f384e6ba32f8c6ec",
     ),
     "cyclomatic-complexity": (
         "2026-12-25-analyzer-metadata-1",
-        "c760568125ba087bfffeaf0be63857b8dcd1fcfb1bff02c99f51ccaa1464fda0",
+        "66669f27c7cd816f88364a70014c3010b0109ce87b719eac03618ccd7bcebae2",
     ),
     "dataflow": (
         "2026-12-26-dataflow-partition-1",
-        "ea3e220a6fb922b1e6a6e2b3aebac83e0faff6df7ac219996a9751296a006ec9",
+        "97d7640a8e7af1cb664a3eb88ceb9ee61ac987fc525a1f691fbf3a8b900f28c6",
     ),
     "datatype-fields": (
         "2026-12-25-analyzer-metadata-1",
-        "88c489a678823171b72d117a8ee61113c78d46e71c291e0c57bfa81457d503ef",
+        "7a1b201eedc20fa2b8e632d06f2dd28f3f0fc0a8a9c9809580d1ae5c1265c848",
     ),
     "icf": (
         "2026-12-25-analyzer-metadata-1",
-        "55148f2d5755a7f8097bd9c2aeaab65e97c69556ccc052c066394c03984aec3a",
+        "c4ec0c4fb6933f84ccff6f41f85f63e47500e141f35600633cb679050392a1e7",
     ),
     "library-contracts": (
         "2026-12-26-contract-scope-batch-1",
-        "716713428ed36345f137199bcad2786ede6d83ec392490027a7ea440fe1b2c02",
+        "1b9aa38a13c20a2ae4ec42eb1f81a65742c841778500b47331ae1ba691cf7900",
     ),
     "module-layout": (
         "2026-12-25-analyzer-metadata-1",
-        "41659010f96a8759396e1bdac959f09e16f4fd29a4d6bcf4b67ad79d050a1a36",
+        "3d0a0f55e420ad0b177770ee9ff400456f7ed9e26bb40fc2fdfc44a050e926bc",
     ),
     "moduletype-usage": (
         "2026-12-25-analyzer-metadata-1",
-        "5fcb74727bf648b1f0238e0f6898608fa4a5c049271f94e052bc99998670ffe5",
+        "9c63bb14851286cf27db22007cc7aaed4fa256090124b174c1dea60f463b1ac8",
     ),
     "picture-display-paths": (
         "2026-12-25-analyzer-metadata-1",
-        "9d1b53185fde7cfc219d1c2c3cac33790d01080ba833484a7a6306e6ba0cf788",
+        "fe2646258577bb9f8d6b65cc731808233e6bd9870f202a1dd7053e5d9a1ad32d",
     ),
     "same-cycle": (
         "2026-12-25-analyzer-metadata-1",
-        "106eef376702fa42c9391c2f714492546f6f09f7e2dfd4f33994420754c67598",
+        "7f370434ca400ef74f1f0d2693b0c515219773589698157d6a0491582b889f24",
     ),
     "sfc": (
         "2026-12-25-analyzer-metadata-1",
-        "f2ac10563e0b665eae660f14ea63c8814380bcf157b9a873eb095d5b6a65d939",
+        "75812d7d1b084955ea8b33b58d8ac35123ac61bf816cdd677c7e3b8df36e9442",
     ),
     "string-capacity": (
         "2026-12-25-analyzer-metadata-1",
-        "e261aa2e1b7f2c753e1ef3935f6d27a1a6d338c8f00638a9924041b11f74bea0",
+        "13baddd5816805744bd897886589694a04655fe13b129bd5c99ebd9adeb6833a",
     ),
     "string-style": (
         "2026-12-25-analyzer-metadata-1",
-        "e261aa2e1b7f2c753e1ef3935f6d27a1a6d338c8f00638a9924041b11f74bea0",
+        "13baddd5816805744bd897886589694a04655fe13b129bd5c99ebd9adeb6833a",
     ),
     "variables": (
         "2026-12-25-analyzer-metadata-1",
-        "aa418dcabc136eae7f78b3de1db2ceb5cf014d113055f64d56628ea9b5034c9f",
+        "ebcd175fa1e05d5bc8d1fb94459543987043976ae14564aafee9be8ffce8a123",
     ),
 }
 
