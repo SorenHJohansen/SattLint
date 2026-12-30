@@ -8,6 +8,7 @@ in the loader config a project file normally supplies and delegates to
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -23,6 +24,7 @@ def load_target_project(
     abb_lib_dir: Path | None = None,
     mode: ConfigMode = "draft",
     refresh_ast: bool = True,
+    get_cache_dir_fn: Callable[[], Path | None] | None = None,
 ) -> tuple[BasePicture, ProjectGraph]:
     """Load ``target_path`` through the production loader and return its view.
 
@@ -30,6 +32,10 @@ def load_target_project(
     analysis pipeline hands to the analyzers. The parsed graph is rebuilt by
     default so a corpus result cannot depend on a developer's stale
     ``~/.cache/sattlint`` entry.
+
+    Pass ``get_cache_dir_fn=lambda: None`` to disable parser disk caches for
+    tests that use a fresh ``tmp_path`` and do not need cache behavior. This
+    avoids fragment-cache write overhead for large synthetic sources.
     """
     cfg: dict[str, object] = {
         "program_dir": target_path.parent,
@@ -39,6 +45,14 @@ def load_target_project(
         "debug": False,
         "analyzed_programs_and_libraries": [target_path.stem],
     }
+    if get_cache_dir_fn is not None:
+        return project_application.load_project(
+            cast(ConfigDict, cfg),
+            target_path.stem,
+            refresh_ast=refresh_ast,
+            get_cache_dir_fn=get_cache_dir_fn,
+            status_update_fn=lambda _line: None,
+        )
     return project_application.load_project(
         cast(ConfigDict, cfg),
         target_path.stem,

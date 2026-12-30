@@ -429,8 +429,12 @@ def test_incomplete_batch_falls_back_to_single_path_scope(
 
 
 def test_budget_truncated_full_expansion_reports_targeted_finding(tmp_path: Path) -> None:
+    # Disable parser disk caches: this test uses a fresh tmp_path and generates
+    # 10,000 filler modules to exceed MAX_STORAGE_INSTANCES. The fragment cache
+    # would save one entry per module, adding significant overhead without
+    # affecting what this test verifies.
     parity_path = _write_unit(tmp_path, "BudgetParity", _budget_truncated_source(10_000))
-    base_picture, graph = load_target_project(parity_path)
+    base_picture, graph = load_target_project(parity_path, get_cache_dir_fn=lambda: None)
     root = base_picture.header.name
     deep_path = [root, "HeaderDeep"]
     session = SemanticSession(base_picture, graph=graph)
