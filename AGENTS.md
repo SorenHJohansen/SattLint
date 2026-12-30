@@ -85,6 +85,31 @@
 - Do not keep parallel AI workflow docs with independent rules.
 - Do not skip focused validation when a narrower executable check exists.
 - Use Semble for discovery before broad reading or grepping; targeted reads and exact lookups may use `read`, `grep`, `glob`, or `find`.
+- **Platform-specific code**: POSIX-only APIs (`signal.SIGKILL`, `os.killpg`, `os.getpgid`, `select.POLLHUP`, `select.POLLERR`, `select.poll()`, `pty.*`, `fcntl.*`, `termios.*`, `prctl`) must be inside `os.name == "nt"` / `os.name != "nt"` guards. Pyright understands `os.name` guards and narrows types correctly. Do NOT use `getattr`/`cast` fallbacks. A pre-commit hook (`scripts/check-posix-apis.sh`) rejects violations. Test files named `*_posix.py` are excluded from Windows collection via `conftest.py`.
+
+## Prohibited Actions (enforced by hooks)
+
+| Action | Enforcement |
+|--------|-------------|
+| AI attribution trailers in commits | `commit-msg` hook rejects |
+| Push with uncommitted changes | `pre-push` hook rejects |
+| Creating git tags without authorization | Manual process only; `scripts/hooks/git-tag.sh` always fails |
+| POSIX-only APIs outside `os.name` guards | `check-posix-apis.sh` pre-commit hook |
+| Test timeout increases | `check-timeout-increase.sh` pre-commit hook |
+| Using `sleep` for CI polling | Convention; use `gh pr checks --watch` or `wait` tool |
+| Stacking PRs | Convention; each PR targets `main` independently |
+| `rm -rf` | System gate blocks; use `trash-put` |
+
+## Required Before Actions
+
+| Before... | Do... |
+|-----------|-------|
+| Implementing a feature | Read the relevant plan document in `plans/` |
+| Running benchmarks | Run `scripts/verify-env.sh` to verify venv resolution |
+| Pushing | Verify `git status` is clean |
+| Creating a PR | Ensure it targets `main`, not another feature branch |
+| Adding platform-specific code | Use `os.name` guards, not `sys.platform` + `getattr`/`cast` |
+| Writing tests that call `sys.stdin.fileno()` | Use `tests/helpers/stdin_mock.py` |
 
 ## Internal Identifiers
 

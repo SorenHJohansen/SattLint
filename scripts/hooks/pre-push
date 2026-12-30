@@ -1,0 +1,11 @@
+#!/bin/sh
+# pre-push hook: Block push when there are uncommitted changes.
+# Prevents the mistake of staging fixes but pushing without committing them.
+
+if [ -n "$(git status --porcelain)" ]; then
+    echo "ERROR: Uncommitted changes detected. Commit or stash before pushing."
+    echo ""
+    git status --short
+    exit 1
+fi
+exit 0

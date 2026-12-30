@@ -22,6 +22,21 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 _TESTS_ROOT = Path(__file__).resolve().parent
+
+# Platform-specific test files are excluded from collection on other platforms.
+# Files matching *_posix.py, *_linux.py, or *_darwin.py are only collected on
+# matching platforms. This means POSIX-only APIs (signal.SIGKILL, os.killpg,
+# select.POLLHUP, pty.*, fcntl.*, etc.) can be used directly without getattr
+# or cast fallbacks. Pyright still analyzes these files on all platforms, so
+# production code must use os.name guards (see scripts/check-posix-apis.sh).
+collect_ignore: list[str] = []
+if sys.platform == "win32":
+    collect_ignore.extend(["*_posix.py", "*_linux.py", "*_darwin.py"])
+elif sys.platform == "darwin":
+    collect_ignore.extend(["*_posix.py", "*_linux.py"])
+elif not sys.platform.startswith("linux"):
+    collect_ignore.extend(["*_posix.py", "*_linux.py", "*_darwin.py"])
+
 # The marker taxonomy is derived from where a test lives, not from decorators a
 # test author may forget to add. `pytest_collection_modifyitems` stamps every
 # collected item, so `-m` selections stay truthful as the suite grows. See

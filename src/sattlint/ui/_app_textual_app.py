@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import select
 import sys
 import threading
@@ -643,7 +644,7 @@ def _watch_stdin_for_eof(app: SattLintTextualApp) -> None:
     outer event loop keeps polling a readable-but-empty file descriptor. This
     watcher detects the hangup via poll() and exits the app cleanly.
     """
-    if sys.platform == "win32":
+    if os.name == "nt":
         return
     try:
         fd = sys.stdin.fileno()

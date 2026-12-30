@@ -14,6 +14,18 @@ repos:
         entry: python -m pyright src/sattlint tests
         files: ^(src|tests)/.*\.py$
         pass_filenames: false
+      - id: check-posix-apis
+        name: POSIX-only APIs must use os.name guards
+        language: system
+        entry: bash scripts/check-posix-apis.sh
+        files: ^(src|tests)/.*\.py$
+        pass_filenames: false
+      - id: check-timeout-increase
+        name: No timeout increases
+        language: system
+        entry: bash scripts/hooks/check-timeout-increase.sh
+        files: ^(src|tests)/.*\.py$
+        pass_filenames: false
       - id: docs-check
         name: Docs links, anchors, and index
         language: system
