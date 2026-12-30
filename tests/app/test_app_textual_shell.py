@@ -561,6 +561,11 @@ else:
     _POLLERR = select.POLLERR
 
 
+# Tests that patch select.poll require the attribute to exist. On Windows,
+# select.poll does not exist, so these tests are skipped.
+_requires_poll = pytest.mark.skipif(os.name == "nt", reason="select.poll is POSIX-only")
+
+
 def test_watch_stdin_for_eof_returns_on_win32() -> None:
     """The watcher returns immediately on Windows."""
     with patch.object(os, "name", "nt"):
@@ -578,6 +583,7 @@ def test_watch_stdin_for_eof_returns_on_fileno_error() -> None:
         app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
 
 
+@_requires_poll
 def test_watch_stdin_for_eof_returns_on_poll_error() -> None:
     """The watcher returns when poller.poll() raises OSError."""
 
@@ -596,6 +602,7 @@ def test_watch_stdin_for_eof_returns_on_poll_error() -> None:
         app_textual_module._watch_stdin_for_eof(app)  # type: ignore[arg-type]
 
 
+@_requires_poll
 def test_watch_stdin_for_eof_exits_on_pollhup() -> None:
     """The watcher calls app.exit() when POLLHUP is detected."""
     exit_calls: list[bool] = []
@@ -624,6 +631,7 @@ def test_watch_stdin_for_eof_exits_on_pollhup() -> None:
     assert exit_calls == [True]
 
 
+@_requires_poll
 def test_watch_stdin_for_eof_exits_on_pollerr() -> None:
     """The watcher calls app.exit() when POLLERR is detected."""
     exit_calls: list[bool] = []
@@ -650,6 +658,45 @@ def test_watch_stdin_for_eof_exits_on_pollerr() -> None:
 
         app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
     assert exit_calls == [True]
+
+
+@_requires_poll
+def test_watch_stdin_for_eof_continues_on_non_hup_events() -> None:
+    """The watcher keeps polling when events don't include POLLHUP/POLLERR.
+
+    Covers the loop-continue branch arcs: for-loop iterates without matching,
+    then while-loop polls again.
+    """
+    exit_calls: list[bool] = []
+    poll_count = 0
+
+    class _MixedPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            nonlocal poll_count
+            poll_count += 1
+            if poll_count == 1:
+                return [(0, select.POLLIN)]
+            return [(0, _POLLHUP)]
+
+    with (
+        patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_MixedPoller()),
+    ):
+
+        class _App:
+            def call_from_thread(self, fn: object) -> None:
+                exit_calls.append(True)
+
+            def exit(self) -> None:
+                pass
+
+        app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
+    assert exit_calls == [True]
+    assert poll_count == 2
 
 
 def _set_pdeathsig() -> None:
