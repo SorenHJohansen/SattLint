@@ -1913,7 +1913,7 @@
   "tests/app/test_app_textual_open_cache.py": {
     "any": 0,
     "cast": 1,
-    "object": 45,
+    "object": 43,
     "pyright": 1,
     "type_ignore": 0
   },
@@ -2296,9 +2296,9 @@
     "type_ignore": 0
   },
   "tests/cache/test_unit_result_coverage_gaps.py": {
-    "any": 4,
-    "cast": 7,
-    "object": 10,
+    "any": 6,
+    "cast": 12,
+    "object": 22,
     "pyright": 1,
     "type_ignore": 0
   },
