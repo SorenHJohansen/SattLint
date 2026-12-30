@@ -1222,6 +1222,61 @@ class ContextBuilder:
                 return child, session
         return None, self.session
 
+    def _resolve_scope_in_moduletype_expansion(
+        self,
+        parent_context: ScopeContext,
+        module_path: list[str],
+        expected_kind: str,
+    ) -> tuple[LexicalScope | None, LexicalScope | None, SemanticSession]:
+        """Resolve a scope deep inside a moduletype reached through instance expansion.
+
+        The parser does not expand ModuleTypeInstance children inline in the
+        target's scope graph. When a path navigates through a ModuleTypeInstance
+        into the moduletype's internal structure (for example through intermediate
+        FrameModules), the target scope exists only in the moduletype's own scope
+        graph at the moduletype-relative path. Walk up the parent context chain to
+        find the ModuleTypeInstance expansion point, compute the relative path
+        within the moduletype, and look up the scope there.
+
+        Two context shapes represent a moduletype expansion point:
+        - ``build_for_typedef`` sets primary=module_type_instance and
+          fallback=module_type (root-owned moduletypes).
+        - ``build_dependency_instance_context`` sets primary=module_type and
+          fallback=None (dependency-owned moduletypes from libraries).
+
+        Only contexts with ``owns_lexical_scopes=True`` are considered, because
+        repathed frame contexts (``with_path``) inherit the same primary and
+        fallback scopes but must not be treated as the expansion point.
+        """
+        ancestor = parent_context
+        while ancestor is not None:
+            if not ancestor._owns_lexical_scopes:
+                ancestor = ancestor.parent_context
+                continue
+            primary = ancestor._primary
+            fallback = ancestor._fallback
+            moduletype_scope: LexicalScope | None = None
+            if (
+                primary.kind.value == "module_type_instance"
+                and fallback is not None
+                and fallback.kind.value == "module_type"
+            ):
+                moduletype_scope = fallback
+            elif primary.kind.value == "module_type":
+                moduletype_scope = primary
+            if moduletype_scope is not None:
+                ancestor_depth = len(ancestor.module_path)
+                if len(module_path) <= ancestor_depth:
+                    return None, None, self.session
+                relative_path = module_path[ancestor_depth:]
+                backend_path = (*moduletype_scope.module_path, *relative_path)
+                scope = ancestor.session.scope_at_backend(backend_path)
+                if scope is not None and scope.kind.value == expected_kind:
+                    return scope, moduletype_scope, ancestor.session
+                return None, None, self.session
+            ancestor = ancestor.parent_context
+        return None, None, self.session
+
     def build_for_single(
         self,
         mod: SingleModule,
@@ -1243,6 +1298,12 @@ class ContextBuilder:
                 primary = relative
                 session = relative_session
                 fallback = parent_context._fallback
+        if primary is None or primary.kind.value != "single_module":
+            primary, fallback, session = self._resolve_scope_in_moduletype_expansion(
+                parent_context,
+                module_path,
+                "single_module",
+            )
         if primary is None or primary.kind.value != "single_module":
             raise RuntimeError(f"parser scope missing for single module {mod.header.name!r} at {'.'.join(module_path)}")
         return self._wrap(
@@ -1277,6 +1338,12 @@ class ContextBuilder:
                 primary = relative
                 session = relative_session
                 fallback = parent_context._fallback
+        if primary is None or primary.kind.value != "frame":
+            primary, fallback, session = self._resolve_scope_in_moduletype_expansion(
+                parent_context,
+                module_path,
+                "frame",
+            )
         if primary is None or primary.kind.value != "frame":
             raise RuntimeError(
                 f"parser scope missing for frame module {frame.header.name!r} at {'.'.join(module_path)}"
@@ -1362,6 +1429,16 @@ class ContextBuilder:
                 session = relative_session
                 fallback = parent_context._fallback
         if primary is None or primary.kind.value != "module_type_instance":
+            resolved, resolved_fallback, resolved_session = self._resolve_scope_in_moduletype_expansion(
+                parent_context,
+                list(module_path),
+                "module_type_instance",
+            )
+            if resolved is not None:
+                primary = resolved
+                fallback = resolved_fallback
+                session = resolved_session
+        if primary is None or primary.kind.value != "module_type_instance":
             raise RuntimeError(
                 f"parser scope missing for module type instance {instance.header.name!r} at {'.'.join(module_path)}"
             )
@@ -1414,6 +1491,15 @@ class ContextBuilder:
             if relative is not None:
                 primary = relative
                 session = relative_session
+        if (primary is None or primary.kind.value != "module_type_instance") and parent_context is not None:
+            resolved, _moduletype_scope, resolved_session = self._resolve_scope_in_moduletype_expansion(
+                parent_context,
+                list(module_path),
+                "module_type_instance",
+            )
+            if resolved is not None:
+                primary = resolved
+                session = resolved_session
         if primary is None or primary.kind.value != "module_type_instance":
             raise RuntimeError(
                 f"parser scope missing for module type instance {instance.header.name!r} at {'.'.join(module_path)}"

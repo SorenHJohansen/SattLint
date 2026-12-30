@@ -16,7 +16,7 @@ from sattline_parser.models.ast_model import (
 )
 from sattline_parser.models.expressions import VarRef
 
-from sattlint.resolution import ContextBuilder, SemanticSession
+from sattlint.resolution import ContextBuilder, ScopeContext, SemanticSession
 from sattlint.utils.casefolding import identifier_key
 
 
@@ -1032,3 +1032,112 @@ def test_build_for_single_finds_a_child_scope_in_the_parent_session() -> None:
     assert context.session is parent_builder.session
     assert context._primary.kind.value == "single_module"
     assert context._primary is not parent_context._primary
+
+
+def test_build_for_single_resolves_deep_scope_inside_dependency_moduletype() -> None:
+    """A SingleModule nested inside frames within a dependency moduletype.
+
+    Dependency-owned moduletypes (from libraries) get their instance contexts
+    from ``build_dependency_instance_context``, which sets primary=module_type
+    and fallback=None. Repathed frame contexts (``with_path``) inherit those
+    scopes with owns_lexical_scopes=False. ``build_for_single`` must walk up
+    to the owning expansion point and resolve the scope at the full
+    moduletype-relative path, not just the immediate child name.
+    """
+
+    def _var(name: str) -> Variable:
+        return Variable(name=name, datatype=ScalarDatatype.INTEGER)
+
+    leaf = SingleModule(
+        header=_hdr("Leaf"),
+        moduledef=None,
+        localvariables=[_var("LeafLocal")],
+    )
+    inner_frame = FrameModule(
+        header=_hdr("Inner"),
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[leaf],
+        moduledef=None,
+    )
+    outer_frame = FrameModule(
+        header=_hdr("Outer"),
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[inner_frame],
+        moduledef=None,
+    )
+    worker_type = ModuleTypeDef(
+        name="WorkerType",
+        moduleparameters=[],
+        localvariables=[_var("WorkerLocal")],
+        submodules=[outer_frame],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Lib.s",
+        origin_lib="TypeLib",
+    )
+    worker_instance = ModuleTypeInstance(
+        header=_hdr("Worker"),
+        moduletype_name="WorkerType",
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[worker_type],
+        localvariables=[],
+        submodules=[worker_instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, _issues = _builder(base_picture)
+    root_context = builder.build_for_basepicture()
+
+    # Simulate build_dependency_instance_context: primary=moduletype scope,
+    # fallback=None, parent_context=root, owns_lexical_scopes=True.
+    moduletype_scope = builder.session.scope_for_moduletype(worker_type)
+    neutral_context = builder.build_typedef_declaration(
+        worker_type,
+        ["Root", "TypeDef:WorkerType"],
+        ["Root<BP>", "TypeDef:WorkerType<TD>"],
+    )
+    instance_context = ScopeContext(
+        session=neutral_context.session,
+        primary=neutral_context._primary,
+        fallback=neutral_context._fallback,
+        module_path=["Root", "Worker"],
+        display_module_path=["Root<BP>", "Worker<MT:WorkerType>"],
+        current_library=neutral_context.current_library,
+        current_file=neutral_context.current_file,
+        parent_context=root_context,
+    )
+    assert instance_context._primary.kind.value == "module_type"
+    assert instance_context._fallback is None
+    assert instance_context._owns_lexical_scopes is True
+
+    # Simulate repath_context for the intermediate frames (with_path, owns=False).
+    outer_context = instance_context.with_path(
+        ["Root", "Worker", "Outer"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "Outer<FM>"],
+    )
+    inner_context = outer_context.with_path(
+        ["Root", "Worker", "Outer", "Inner"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "Outer<FM>", "Inner<FM>"],
+    )
+    assert inner_context._owns_lexical_scopes is False
+    assert inner_context._primary is moduletype_scope
+
+    # build_for_single must resolve Leaf at ('WorkerType', 'Outer', 'Inner', 'Leaf').
+    leaf_context = builder.build_for_single(
+        leaf,
+        inner_context,
+        ["Root", "Worker", "Outer", "Inner", "Leaf"],
+        ["Root<BP>", "Worker<MT:WorkerType>", "Outer<FM>", "Inner<FM>", "Leaf<SM>"],
+    )
+
+    assert leaf_context._primary.kind.value == "single_module"
+    assert leaf_context._primary.module_path == ("WorkerType", "Outer", "Inner", "Leaf")
+    leaf_local = leaf_context.resolve_variable("LeafLocal")[0]
+    assert leaf_local is leaf.localvariables[0]
