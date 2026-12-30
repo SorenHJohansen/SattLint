@@ -45,6 +45,7 @@
 
 - A module type is always instantiated in the program or library that declares it. It may have no invocation anywhere else.
 - A target-owned module type therefore always has an instance inside the analyzed picture. A `TypeDef:` path that still has no instance after the target rewrite names dependency code outside the analyzed scope, so analyzers drop it instead of reporting it. Do not add a special case that keeps an uninvoked target-owned type: that state does not exist.
+- Datecodes are authoritative. The external SattLine tool guarantees that a changed declaration receives a different datecode. Equal effective datecodes for a matched declaration prove the declaration is unchanged. Do not add per-declaration source hashing to "verify" this guarantee, and do not flag the datecode trust model as fragile or untested. Cache keys based on datecode digests are correct by construction.
 
 ## Critical Invariants
 
