@@ -99,8 +99,8 @@ def test_review_budget_rejects_work_and_memory_regressions() -> None:
     measurement = review_benchmark.ReviewRunMeasurement(
         label="cold",
         elapsed_ms=1.0,
-        peak_kb=100 * 1024,
-        current_rss_kb=100 * 1024,
+        peak_kb=120 * 1024,
+        current_rss_kb=120 * 1024,
         stage_timings_ms={},
         work_counts={
             "declaration_index_candidates": 9999,
@@ -117,8 +117,8 @@ def test_review_budget_rejects_work_and_memory_regressions() -> None:
     warm = review_benchmark.ReviewRunMeasurement(
         label="warm",
         elapsed_ms=1.0,
-        peak_kb=100 * 1024,
-        current_rss_kb=100 * 1024,
+        peak_kb=120 * 1024,
+        current_rss_kb=120 * 1024,
         stage_timings_ms={},
         work_counts={
             "declaration_index_candidates": 2,
@@ -204,7 +204,7 @@ def test_review_budget_rejects_parity_mismatch_and_warm_peak() -> None:
         shape={"layers": 1},
         target="Demo",
         cold=_measurement("cold", peak_kb=50 * 1024, work_counts=good_cold_work),
-        warm=_measurement("warm", peak_kb=100 * 1024, work_counts=good_warm_work),
+        warm=_measurement("warm", peak_kb=120 * 1024, work_counts=good_warm_work),
         parity=False,
     )
     failures = review_benchmark.DEFAULT_REVIEW_BUDGET.failures(result)
