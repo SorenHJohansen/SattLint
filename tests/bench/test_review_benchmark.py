@@ -78,6 +78,13 @@ def test_change_review_benchmark_reports_lower_work_and_parity() -> None:
     assert _int_field(cold_work, "tree_nodes_indexed") <= 5000
     assert _int_field(cold_work, "definition_source_slices") <= 40
     assert _int_field(cold_work, "impact_blocks_scanned") <= 200
+    assert (
+        _int_field(cold_work, "declarations_skipped_by_matching_datecode")
+        >= review_benchmark.DEFAULT_REVIEW_BUDGET.min_declarations_skipped_by_matching_datecode
+    )
+    assert _int_field(warm_work, "declarations_skipped_by_matching_datecode") == _int_field(
+        cold_work, "declarations_skipped_by_matching_datecode"
+    )
     assert _int_field(cold, "changes") == _int_field(warm, "changes")
     assert _str_field(cold, "review_digest") == _str_field(warm, "review_digest")
     stages = _json_object(cold["stage_timings_ms"])
@@ -146,6 +153,7 @@ def test_review_budget_rejects_work_and_memory_regressions() -> None:
     assert any("warm review loaded" in failure for failure in failures)
     assert any("warm review did not hit" in failure for failure in failures)
     assert any("warm review performed more definition_scans" in failure for failure in failures)
+    assert any("declarations_skipped_by_matching_datecode" in failure for failure in failures)
     assert not any("cold wall" in failure for failure in failures)
 
 

@@ -111,18 +111,34 @@ def test_html_shows_unified_diff_under_its_equation_block(tmp_path: Path):
 
 
 def test_html_groups_record_and_module_type_changes_by_sattline_section(tmp_path: Path):
-    official = RECORD_FIELD_PROGRAM.replace(
-        '      Flag "state flag": boolean OpSave := True;',
-        '      Flag "state flag": boolean OpSave := True;\n      Count: integer := 0;',
-    ).replace(
-        "   ModuleCode\n",
-        "   GraphObjects :\n"
-        "      RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n"
-        "         OutlineColour : Colour0 = 5\n"
-        "   ModuleCode\n",
+    official = (
+        RECORD_FIELD_PROGRAM.replace(
+            "   RecType = RECORD DateCode_ 1",
+            "   RecType = RECORD DateCode_ 2",
+        )
+        .replace(
+            "   HolderType = MODULEDEFINITION DateCode_ 2",
+            "   HolderType = MODULEDEFINITION DateCode_ 3",
+        )
+        .replace(
+            '      Flag "state flag": boolean OpSave := True;',
+            '      Flag "state flag": boolean OpSave := True;\n      Count: integer := 0;',
+        )
+        .replace(
+            "   ModuleCode\n",
+            "   GraphObjects :\n"
+            "      RectangleObject ( -1.0 , 1.0 ) ( 1.0 , -1.0 )\n"
+            "         OutlineColour : Colour0 = 5\n"
+            "   ModuleCode\n",
+        )
     )
     draft = (
-        official.replace("boolean OpSave := True;", "boolean;")
+        official.replace("   RecType = RECORD DateCode_ 2", "   RecType = RECORD DateCode_ 3")
+        .replace(
+            "   HolderType = MODULEDEFINITION DateCode_ 3",
+            "   HolderType = MODULEDEFINITION DateCode_ 4",
+        )
+        .replace("boolean OpSave := True;", "boolean;")
         .replace("Count: integer := 0;", "Count: integer := 1;\n      EnableCheck: boolean;")
         .replace("   LOCALVARIABLES", "   MODULEPARAMETERS\n      AllowEmpty: boolean;\n   LOCALVARIABLES")
         .replace("Rec: RecType;", "Rec: RecType;\n      Ready: boolean;")
@@ -208,7 +224,16 @@ def test_retargeting_one_instance_does_not_hide_graphics_edits_to_its_old_type(t
         "      ( 0.0 , 0.0 , 0.0 , 0.5 , 0.5\n"
         "       ) : PumpType (Speed => SpeedRef);",
     )
-    draft = official.replace("Colour0 = 5", "Colour0 = 6", 1).replace(") : PumpType (", ") : SpareType (", 1)
+    draft = (
+        official.replace(
+            "    ) : MODULEDEFINITION DateCode_ 1",
+            "    ) : MODULEDEFINITION DateCode_ 2",
+            1,
+        )
+        .replace("   PumpType = MODULEDEFINITION DateCode_ 1", "   PumpType = MODULEDEFINITION DateCode_ 2", 1)
+        .replace("Colour0 = 5", "Colour0 = 6", 1)
+        .replace(") : PumpType (", ") : SpareType (", 1)
+    )
     cfg = build_cfg(tmp_path)
     write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=official, draft_text=draft)
 
@@ -234,7 +259,10 @@ def test_graphics_diff_omits_unchanged_objects(tmp_path: Path) -> None:
         "   RectangleObject ( -0.5 , 0.5 ) ( 0.5 , -0.5 )\n"
         "ModuleCode",
     )
-    draft = official.replace("Colour0 = 5", "Colour0 = 6")
+    draft = official.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("Colour0 = 5", "Colour0 = 6")
     cfg = build_cfg(tmp_path)
     write_project(Path(str(cfg["program_dir"])), name="Demo", official_text=official, draft_text=draft)
 
@@ -322,14 +350,14 @@ def test_nested_module_type_parameter_is_shown_only_at_its_declaration(tmp_path:
 def test_graph_object_membership_changes_but_formatting_does_not(
     tmp_path: Path, before: str, after: str, expected: str | None
 ) -> None:
-    def with_objects(objects: str) -> str:
-        return (
-            OFFICIAL_PROGRAM.replace("ModuleCode\n", f"GraphObjects :\n{objects}ModuleCode\n")
-            if objects
-            else OFFICIAL_PROGRAM
+    def with_objects(objects: str, datecode: int) -> str:
+        text = OFFICIAL_PROGRAM.replace(
+            "    ) : MODULEDEFINITION DateCode_ 1",
+            f"    ) : MODULEDEFINITION DateCode_ {datecode}",
         )
+        return text.replace("ModuleCode\n", f"GraphObjects :\n{objects}ModuleCode\n") if objects else text
 
-    official, draft, _cfg = load_pair(tmp_path, with_objects(before), with_objects(after))
+    official, draft, _cfg = load_pair(tmp_path, with_objects(before, 1), with_objects(after, 2))
 
     changes = compute_semantic_diff(official, draft)
 
@@ -446,7 +474,10 @@ def _large_program() -> str:
 
 def test_context_is_far_smaller_than_project_for_large_program(tmp_path: Path):
     official = _large_program()
-    draft = official.replace("      Var1 = Var0 + 1;", "      Var1 = Var0 + 2;")
+    draft = official.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("      Var1 = Var0 + 1;", "      Var1 = Var0 + 2;")
 
     official_version, draft_version, _cfg = load_pair(tmp_path, official, draft)
     provider = SourceTextProvider({**official_version.source_files, **draft_version.source_files})
@@ -604,7 +635,7 @@ WATCH_PROGRAM_DRAFT = """\
 
 BasePicture Invocation
    ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0
-    ) : MODULEDEFINITION DateCode_ 1
+    ) : MODULEDEFINITION DateCode_ 2
 
 LOCALVARIABLES
    Flow: integer := 0;
@@ -635,10 +666,16 @@ def test_block_that_stopped_touching_a_variable_stays_in_context(tmp_path: Path)
 
 def test_removed_call_is_not_listed_as_a_callee(tmp_path: Path):
     official_text = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace(
         "      ValveOpen = Flow > 0;",
         "      ValveOpen = Flow > 0;\n      Flow = GetTime();",
     )
     draft_text = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 3",
+    ).replace(
         "      ValveOpen = Flow > 0;",
         "      ValveOpen = Flow > 5;",
     )
@@ -657,11 +694,21 @@ def test_removed_call_is_not_listed_as_a_callee(tmp_path: Path):
 
 
 def test_selected_source_size_uses_utf8_bytes(tmp_path: Path):
-    official_text = OFFICIAL_PROGRAM.replace(
-        "   Flow: integer := 0;",
-        '   Flow: integer := 0;\n   Msg: string := "Grüße";',
-    ).replace("      Flow = 0;", '      Flow = 0;\n      Msg = "Grüße";')
-    draft_text = official_text.replace('Msg = "Grüße";', 'Msg = "Grüße!";')
+    official_text = (
+        OFFICIAL_PROGRAM.replace(
+            "    ) : MODULEDEFINITION DateCode_ 1",
+            "    ) : MODULEDEFINITION DateCode_ 2",
+        )
+        .replace(
+            "   Flow: integer := 0;",
+            '   Flow: integer := 0;\n   Msg: string := "Grüße";',
+        )
+        .replace("      Flow = 0;", '      Flow = 0;\n      Msg = "Grüße";')
+    )
+    draft_text = official_text.replace(
+        "    ) : MODULEDEFINITION DateCode_ 2",
+        "    ) : MODULEDEFINITION DateCode_ 3",
+    ).replace('Msg = "Grüße";', 'Msg = "Grüße!";')
     official, draft, _cfg = load_pair(tmp_path, official_text, draft_text)
     provider = SourceTextProvider({**official.source_files, **draft.source_files})
     changes = compute_semantic_diff(official, draft)

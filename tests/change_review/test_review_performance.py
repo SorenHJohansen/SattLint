@@ -78,6 +78,7 @@ def test_work_counters_ignore_calls_outside_a_scope_and_record_inside() -> None:
     review_work.record_tree_nodes_indexed(2)
     review_work.record_descendant_nodes_visited(2)
     review_work.record_moduletype_nodes_scanned(2)
+    review_work.record_declarations_skipped_by_matching_datecode(2)
     review_work.record_definition_source_keys(2)
     review_work.record_definition_source_slice(2)
     review_work.record_impact_blocks_scanned(2)
@@ -93,6 +94,7 @@ def test_work_counters_ignore_calls_outside_a_scope_and_record_inside() -> None:
         review_work.record_tree_nodes_indexed(2)
         review_work.record_descendant_nodes_visited(2)
         review_work.record_moduletype_nodes_scanned(2)
+        review_work.record_declarations_skipped_by_matching_datecode(2)
         review_work.record_definition_source_keys(2)
         review_work.record_definition_source_slice(2)
         review_work.record_impact_blocks_scanned(2)
@@ -107,6 +109,7 @@ def test_work_counters_ignore_calls_outside_a_scope_and_record_inside() -> None:
     assert counts.tree_nodes_indexed == 2
     assert counts.descendant_nodes_visited == 2
     assert counts.moduletype_nodes_scanned == 2
+    assert counts.declarations_skipped_by_matching_datecode == 2
     assert counts.definition_source_keys == 2
     assert counts.definition_source_slices == 2
     assert counts.impact_blocks_scanned == 2
@@ -818,6 +821,7 @@ def test_review_records_artifact_and_serialization_stages_once(tmp_path: Path) -
         "tree_nodes_indexed": 6,
         "descendant_nodes_visited": 0,
         "moduletype_nodes_scanned": 0,
+        "declarations_skipped_by_matching_datecode": 0,
         "definition_source_keys": 4,
         "definition_source_slices": 4,
         "impact_blocks_scanned": 4,

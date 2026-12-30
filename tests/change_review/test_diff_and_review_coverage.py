@@ -317,7 +317,14 @@ ModuleCode
 ENDDEF (*BasePicture*);
 """
 
-SUBSEQUENCE_DRAFT = SUBSEQUENCE_PROGRAM.replace("Status = 7;", "Status = 8;").replace("Status = 2;", "Status = 3;")
+SUBSEQUENCE_DRAFT = (
+    SUBSEQUENCE_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    )
+    .replace("Status = 7;", "Status = 8;")
+    .replace("Status = 2;", "Status = 3;")
+)
 
 
 def test_nested_subsequence_and_transition_sub_paths_are_named(tmp_path: Path):
@@ -369,6 +376,9 @@ ENDDEF (*BasePicture*);
 
 def test_branch_transition_beyond_top_level_nodes_has_no_state_context(tmp_path: Path):
     draft_text = ALTERNATIVE_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace(
         "SEQTRANSITION TrB3 WAIT_FOR True",
         "SEQTRANSITION TrB3 WAIT_FOR NOT StartCmd",
     )
@@ -625,6 +635,9 @@ def test_connection_without_a_source_renders_an_explicit_none():
 
 def test_removed_step_is_reported_as_a_step_removal(tmp_path: Path):
     without_fill = SEQUENCE_OFFICIAL.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace(
         "      SEQTRANSITION TrGo WAIT_FOR StartCmd\n      SEQSTEP Fill\n         ENTERCODE\n            Status = 1;\n",
         "      SEQTRANSITION TrGo WAIT_FOR StartCmd\n",
     )
@@ -658,7 +671,10 @@ def test_removed_module_keeps_the_connection_of_the_surviving_module(tmp_path: P
 
 
 def test_added_call_is_reported_for_the_calling_module(tmp_path: Path):
-    with_call = OFFICIAL_PROGRAM.replace("      Flow = 0;", "      Flow = 0;\n      Flow = GetTime();")
+    with_call = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("      Flow = 0;", "      Flow = 0;\n      Flow = GetTime();")
     official, draft, _cfg = load_pair(tmp_path, OFFICIAL_PROGRAM, with_call)
 
     calls = [change for change in _diff(official, draft) if change.kind is ChangeKind.CALL_CHANGED]
@@ -669,8 +685,14 @@ def test_added_call_is_reported_for_the_calling_module(tmp_path: Path):
 
 
 def test_statement_removed_and_added_for_a_replaced_call_statement(tmp_path: Path):
-    official_text = OFFICIAL_PROGRAM.replace("      Flow = 0;", "      Flow = 0;\n      abs(Flow);")
-    draft_text = official_text.replace("      abs(Flow);", "      cos(Flow);")
+    official_text = OFFICIAL_PROGRAM.replace(
+        "    ) : MODULEDEFINITION DateCode_ 1",
+        "    ) : MODULEDEFINITION DateCode_ 2",
+    ).replace("      Flow = 0;", "      Flow = 0;\n      abs(Flow);")
+    draft_text = official_text.replace(
+        "    ) : MODULEDEFINITION DateCode_ 2",
+        "    ) : MODULEDEFINITION DateCode_ 3",
+    ).replace("      abs(Flow);", "      cos(Flow);")
     official, draft, _cfg = load_pair(tmp_path, official_text, draft_text)
 
     changes = _diff_with_snippets(official, draft)
@@ -717,7 +739,12 @@ ENDDEF (*BasePicture*);
 
 def test_call_changes_are_reported_once_for_instances_sharing_one_type(tmp_path: Path):
     official, draft, _cfg = load_pair(
-        tmp_path, CALL_SHARING_PROGRAM, CALL_SHARING_PROGRAM.replace("abs(Sink)", "cos(Sink)")
+        tmp_path,
+        CALL_SHARING_PROGRAM,
+        CALL_SHARING_PROGRAM.replace(
+            "   CalcType = MODULEDEFINITION DateCode_ 1",
+            "   CalcType = MODULEDEFINITION DateCode_ 2",
+        ).replace("abs(Sink)", "cos(Sink)"),
     )
 
     changes = _diff(official, draft)

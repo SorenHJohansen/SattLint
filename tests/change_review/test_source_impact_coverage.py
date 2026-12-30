@@ -58,7 +58,10 @@ READ_WRITE_OFFICIAL = OFFICIAL_PROGRAM.replace(
     "      ValveOpen = Flow;\n"
     "      Flow = 0;",
 )
-READ_WRITE_DRAFT = READ_WRITE_OFFICIAL.replace("ValveOpen = Flow > 0;", "ValveOpen = Flow > 5;")
+READ_WRITE_DRAFT = READ_WRITE_OFFICIAL.replace(
+    "    ) : MODULEDEFINITION DateCode_ 1",
+    "    ) : MODULEDEFINITION DateCode_ 2",
+).replace("ValveOpen = Flow > 0;", "ValveOpen = Flow > 5;")
 
 #: Two calls in one module make the call-signature scan iterate past a
 #: non-matching module path.

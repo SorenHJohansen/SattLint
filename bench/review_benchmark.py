@@ -62,6 +62,7 @@ class ReviewBudget:
     max_tree_nodes_indexed: int = 5_000
     max_definition_source_slices: int = 40
     max_impact_blocks_scanned: int = 200
+    min_declarations_skipped_by_matching_datecode: int = 1
 
     def failures(self, result: ReviewBenchmarkResult) -> tuple[str, ...]:
         problems: list[str] = []
@@ -85,6 +86,12 @@ class ReviewBudget:
             value = cold.work_counts.get(name, 0)
             if value > limit:
                 problems.append(f"cold {name} {value} exceeds {limit}")
+        skipped = cold.work_counts.get("declarations_skipped_by_matching_datecode", 0)
+        if skipped < self.min_declarations_skipped_by_matching_datecode:
+            problems.append(
+                "cold declarations_skipped_by_matching_datecode "
+                f"{skipped} is below {self.min_declarations_skipped_by_matching_datecode}"
+            )
         for name in (
             "declaration_index_candidates",
             "tree_nodes_indexed",
@@ -237,7 +244,11 @@ def _prepare_project(work_dir: Path, shape: ParametricShape) -> _PreparedScenari
         text = source_path.read_text(encoding="utf-8")
         official = text
         if source_path.stem == "Layer1Unit0":
-            official = text.replace("      Acc = Acc + Input;", "      Acc = Acc + Input + 1;", 1)
+            official = text.replace("      Acc = Acc + Input;", "      Acc = Acc + Input + 1;", 1).replace(
+                "   Layer1Unit0Type = MODULEDEFINITION DateCode_ 10",
+                "   Layer1Unit0Type = MODULEDEFINITION DateCode_ 11",
+                1,
+            )
         source_path.with_suffix(".x").write_text(official, encoding="utf-8", newline="\n")
     project = load_project(generated.project_file)
     cfg = project.to_default_merged_config_dict()

@@ -134,6 +134,21 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   both versions' block models. Review artifact and serialization stage timings
   are recorded once, and cold and warm review benchmarks report per-run sampled
   peak RSS, work counts, stage timings, and parity-gated budgets.
+- Change Review now skips declaration semantic comparison for matched
+  declarations and statement, graph-object, and module semantic comparison for
+  matched modules when parser declaration revision facts show the same trusted
+  datecode. Only trusted, unchanged declarations are skipped; a declaration
+  edit, including comments, header, formatting, or whitespace, changes its
+  datecode and is reviewed normally, nested declarations are matched
+  independently rather than relying on a parent datecode, and a datecode-only
+  bump is not reported as a change. Different datecodes, missing datecodes,
+  conflicts, duplicates, and incomplete revision facts fall back to the
+  existing semantic comparison. Datecodes remain excluded from statement,
+  connection, record field, graph object, and module semantic keys, and review
+  cache invalidation, the draft `.s` requirement, and the refusal to compare two
+  `.x` versions are unchanged. Review work counts add
+  `declarations_skipped_by_matching_datecode`, and the review benchmark budget
+  adds `min_declarations_skipped_by_matching_datecode`.
 
 - Variable analysis now scans non-consumer dependency sequence types only for
   secure-candidate facts, caches member paths, parameter usage, effect keys,

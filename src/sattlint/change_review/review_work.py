@@ -25,6 +25,7 @@ class ReviewWorkCounts:
     tree_nodes_indexed: int = 0
     descendant_nodes_visited: int = 0
     moduletype_nodes_scanned: int = 0
+    declarations_skipped_by_matching_datecode: int = 0
     definition_source_keys: int = 0
     definition_source_slices: int = 0
     impact_blocks_scanned: int = 0
@@ -94,6 +95,12 @@ def record_moduletype_nodes_scanned(count: int) -> None:
     counts = _active()
     if counts is not None:
         counts.moduletype_nodes_scanned += count
+
+
+def record_declarations_skipped_by_matching_datecode(count: int = 1) -> None:
+    counts = _active()
+    if counts is not None:
+        counts.declarations_skipped_by_matching_datecode += count
 
 
 def record_definition_source_keys(count: int) -> None:
