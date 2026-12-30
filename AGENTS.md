@@ -77,6 +77,18 @@
 - `.opencode/agents/` holds the reviewer subagent. `.opencode/commands/` holds `fast`, `verify`, `review`, and `release`.
 - The pull request template is the smallest checklist a change must satisfy.
 
+## Standing Directives
+
+These override all other guidance. They apply to every session.
+
+1. **ALWAYS fix the root cause of an issue.** Never paper over symptoms with
+   timeout increases, budget bumps, retries, or workarounds. Investigate why
+   the issue occurs and fix that.
+2. **ALWAYS fix an issue, even if it was pre-existing or not your fault.**
+   Do not say "this was already broken" and move on. Fix it.
+3. **Do not stop until the PR is merged.** Keep fixing CI failures, addressing
+   review comments, and resolving conflicts until the PR merges.
+
 ## Guardrails
 
 - Do not broaden changes aimlessly.
