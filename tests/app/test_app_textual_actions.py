@@ -213,6 +213,29 @@ def test_textual_finish_action_clears_dirty_after_success() -> None:
     assert app_instance._dirty is False
 
 
+def test_textual_finish_action_ignores_stale_run_id() -> None:
+    """A stale run_id guard returns early without clearing busy state.
+
+    Covers the guard at _app_textual_actions.py:1026 which is no longer
+    exercised after prewarm bypasses _start_action.
+    """
+    app_instance = app_textual.SattLintTextualApp(
+        cfg=typed_cfg({}),
+        summarize_targets_fn=lambda _cfg: "targets",
+        save_config_fn=lambda _path, _cfg: None,
+        config_path=None,
+        quit_app_error=RuntimeError,
+    )
+    app_instance._busy = True
+    app_instance._action_run_id = 5
+    app_instance._set_active_action = lambda _action_id: None  # type: ignore[method-assign]
+    app_instance._refresh_summary = lambda: None  # type: ignore[method-assign]
+
+    app_instance._finish_action(run_id=3)
+
+    assert app_instance._busy is True
+
+
 def test_textual_quit_action_leaves_while_an_action_is_running(monkeypatch: pytest.MonkeyPatch) -> None:
     app_instance = app_textual.SattLintTextualApp(
         cfg=typed_cfg({}),

@@ -1866,7 +1866,7 @@
     "cast": 5,
     "object": 96,
     "pyright": 1,
-    "type_ignore": 5
+    "type_ignore": 7
   },
   "tests/app/test_app_textual_analyze_run.py": {
     "any": 0,
