@@ -24,14 +24,20 @@ from typing import cast
 from sattlint.parser_api import BasePicture
 
 from ..analyzers import registry as analysis_dispatch_module
-from ..analyzers.framework import AnalysisContext, AnalyzerSpec
+from ..analyzers.framework import (
+    AnalysisContext,
+    AnalyzerInputScope,
+    AnalyzerOutputGranularity,
+    AnalyzerSpec,
+)
 from ..analyzers.shared.instance_paths import rewrite_typedef_paths
-from ..cache import AnalysisReportCache
+from ..cache import AnalysisReportCache, UnitResultCache, compute_unit_result_cache_key
 from ..config.types import ConfigDict
 from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
 from ..core.timings import PhaseTiming
 from ..models.project_graph import ProjectGraph
+from ..parser_api import SnapshotAdapter, SnapshotProofState
 from ..project import cache as report_cache_module
 from ..reporting.target_report import normalize_report_target_name
 from .checks_results import ChecksAnalyzerResult, ReportDetail
@@ -96,6 +102,9 @@ class AnalyzerRun:
     #: Shared per-target snapshot proof so each analyzer does not re-hash the
     #: same file manifest before running.
     snapshot_cache: report_cache_module.ManifestSnapshotCache | None = None
+    #: Per-unit result cache for analyzers that declare per-unit granularity.
+    #: ``None`` when ``--no-cache`` is active or the cache is unusable.
+    unit_result_cache: UnitResultCache | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +136,46 @@ def _rewrite_typedef_issue_paths(report: object, base_picture: BasePicture) -> N
             setattr(report, attr, rewrite_typedef_paths(cast(list[object], items), base_picture))
 
 
+def _unit_cache_coordinates(
+    run: AnalyzerRun,
+    spec: AnalyzerSpec,
+) -> tuple[str, str, str] | None:
+    """Compute ``(unit_key, unit_snapshot_digest, entry_digest)`` for per-unit caching.
+
+    Returns ``None`` when per-unit caching does not apply: the analyzer does
+    not declare per-unit granularity, its scope is PROJECT, the parser project
+    has no proven snapshot revision, or the referenced boundary has missing or
+    untrusted definitions (fail closed: never serve a stale result).
+    """
+    if spec.output_granularity != AnalyzerOutputGranularity.PER_UNIT:
+        return None
+    if spec.input_scope == AnalyzerInputScope.PROJECT:
+        return None
+
+    project = run.graph.project
+    revision = project.snapshot_revision
+    if revision is None or revision.proof_state != SnapshotProofState.PROVEN:
+        return None
+
+    try:
+        adapter = SnapshotAdapter(project)
+        unit_name = run.graph.program_name_for(run.context.base_picture)
+        unit_snapshot = adapter.unit_snapshot_key(unit_name)
+        boundary = adapter.referenced_boundary(unit_name)
+    except (KeyError, ValueError, TypeError, AttributeError, OSError):
+        return None
+
+    if boundary.missing_definition_keys or boundary.untrusted_definition_keys:
+        return None
+
+    entry_digest = compute_unit_result_cache_key(
+        spec,
+        unit_snapshot_digest=unit_snapshot.digest,
+        referenced_boundary_digest=boundary.sha256,
+    )
+    return (unit_name, unit_snapshot.digest, entry_digest)
+
+
 def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     """Run one analyzer and normalize its report into a result record.
 
@@ -136,6 +185,37 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     spec = run.specs[key]
     started_at = perf_counter()
     presented_cache_hit = False
+
+    # Per-unit result cache: skip the analyzer entirely when a proven-current
+    # entry exists for this unit.
+    if run.unit_result_cache is not None:
+        coords = _unit_cache_coordinates(run, spec)
+        if coords is not None:
+            unit_key, unit_snapshot_digest, entry_digest = coords
+            cached = run.unit_result_cache.load(
+                spec,
+                unit_key=unit_key,
+                unit_snapshot_digest=unit_snapshot_digest,
+                entry_digest=entry_digest,
+            )
+            if cached is not None:
+                findings = tuple(cf.to_finding() for cf in cached.findings)
+                duration_ms = round((perf_counter() - started_at) * 1000, 3)
+                return AnalyzerJobResult(
+                    key=key,
+                    result=ChecksAnalyzerResult(
+                        key=spec.key,
+                        name=str(spec.name),
+                        status="completed",
+                        summary=None,
+                        report_kind="UnitResultCache",
+                        issue_count=len(findings),
+                        findings=findings,
+                        duration_ms=duration_ms,
+                        phase_timings_ms=(),
+                    ),
+                    phase_timings_ms=(),
+                )
 
     def _record_presented_cache_hit(presented: bool) -> None:
         nonlocal presented_cache_hit
@@ -160,6 +240,20 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     report = normalize_report_target_name(report, run.target_name)
     summary_text = report.summary() if run.report_detail == "full" else None
     findings = extract_report_findings(report, default_name=run.target_name)
+
+    # Save to the per-unit result cache for future warm runs.
+    if run.unit_result_cache is not None:
+        coords = _unit_cache_coordinates(run, spec)
+        if coords is not None:
+            unit_key, unit_snapshot_digest, entry_digest = coords
+            run.unit_result_cache.save(
+                spec,
+                unit_key=unit_key,
+                unit_snapshot_digest=unit_snapshot_digest,
+                entry_digest=entry_digest,
+                findings=findings,
+            )
+
     return AnalyzerJobResult(
         key=key,
         result=ChecksAnalyzerResult(

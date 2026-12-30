@@ -8,6 +8,7 @@ from threading import Lock
 
 from .. import cache as cache_module
 from .classes import AnalysisReportCache
+from .unit_results import UnitResultCache
 
 
 class CacheManager:
@@ -22,12 +23,19 @@ class CacheManager:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._analysis_report_cache_cls = analysis_report_cache_cls
         self._analysis_report_cache: AnalysisReportCache | None = None
+        self._unit_result_cache: UnitResultCache | None = None
 
     @property
     def analysis_report_cache(self) -> AnalysisReportCache:
         if self._analysis_report_cache is None:
             self._analysis_report_cache = self._analysis_report_cache_cls(self.cache_dir)
         return self._analysis_report_cache
+
+    @property
+    def unit_result_cache(self) -> UnitResultCache:
+        if self._unit_result_cache is None:
+            self._unit_result_cache = UnitResultCache(self.cache_dir)
+        return self._unit_result_cache
 
 
 # The manager memo is a small process cache, not a permanent registry: a
@@ -73,5 +81,17 @@ def build_analysis_report_cache(
             cache_dir,
             analysis_report_cache_cls=analysis_report_cache_cls,
         ).analysis_report_cache
+    except OSError:
+        return None
+
+
+def build_unit_result_cache(cache_dir: Path) -> UnitResultCache | None:
+    """Build the unit-result cache, or return ``None`` when the location is unusable.
+
+    The unit result cache is an optimisation, so an unwritable or blocked
+    cache location must not stop an analysis run.
+    """
+    try:
+        return get_cache_manager(cache_dir).unit_result_cache
     except OSError:
         return None

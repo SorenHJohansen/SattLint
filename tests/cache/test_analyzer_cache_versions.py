@@ -38,6 +38,7 @@ _WIRING_FILES = frozenset(
         "catalog.py",
         "dispatch.py",
         "plugin.py",
+        "framework/_cache_metadata.py",
     }
 )
 
@@ -55,63 +56,63 @@ def _is_wiring(path: Path) -> bool:
 PINS: dict[str, tuple[str, str]] = {
     "alarm-integrity": (
         "2026-12-26-contract-scope-batch-1",
-        "dd9150b297208ab44c16ba68cb6daeffd8d44f5ed5ae77998cce3dec61dab6e7",
+        "a140cf2e40bf22fbb9bf4d023a590c6acec863ee861780236ff07340d2747d3b",
     ),
     "comment-code": (
         "2026-12-26-comment-code-ast-1",
-        "5c1e344c49e18dfd59c72b477da361b3e03ab808040618c1b5bff69015d987d5",
+        "90b866590a3e19a1f99a79e7172179821487aa6ac1baeece154e5a9bf1cc00fe",
     ),
     "cyclomatic-complexity": (
         "2026-12-25-analyzer-metadata-1",
-        "d6dcad2439a30d14bd673d07c31fbb232959ce8902344a67384255a63a3e1385",
+        "c760568125ba087bfffeaf0be63857b8dcd1fcfb1bff02c99f51ccaa1464fda0",
     ),
     "dataflow": (
         "2026-12-26-dataflow-partition-1",
-        "1a7e3b41a8e110a8a968a8075ad2ee62c0ee6ccc13a8f6b49a6f6f960b821ec8",
+        "ea3e220a6fb922b1e6a6e2b3aebac83e0faff6df7ac219996a9751296a006ec9",
     ),
     "datatype-fields": (
         "2026-12-25-analyzer-metadata-1",
-        "f10c9a790dfc4afb136ac808b6d22a69ec360545153c63bb3cdf32f348884651",
+        "88c489a678823171b72d117a8ee61113c78d46e71c291e0c57bfa81457d503ef",
     ),
     "icf": (
         "2026-12-25-analyzer-metadata-1",
-        "a61ebca93bed2e482499aeadbf89369eb89f98558b8a390119281cd34139bb00",
+        "55148f2d5755a7f8097bd9c2aeaab65e97c69556ccc052c066394c03984aec3a",
     ),
     "library-contracts": (
         "2026-12-26-contract-scope-batch-1",
-        "670b81acb1e31f38b30d22b4e9a1164f8acc9fdfe7f07aa329b5f433505a787e",
+        "716713428ed36345f137199bcad2786ede6d83ec392490027a7ea440fe1b2c02",
     ),
     "module-layout": (
         "2026-12-25-analyzer-metadata-1",
-        "ceed6241a2e98f92a620283d269f14dc891270c8926b12c17189a3d1b7ceb892",
+        "41659010f96a8759396e1bdac959f09e16f4fd29a4d6bcf4b67ad79d050a1a36",
     ),
     "moduletype-usage": (
         "2026-12-25-analyzer-metadata-1",
-        "49ae20bc64c5570cb7d8e3397b2a4f1a89a0f0bb7c91d8a63df30181a09ea199",
+        "5fcb74727bf648b1f0238e0f6898608fa4a5c049271f94e052bc99998670ffe5",
     ),
     "picture-display-paths": (
         "2026-12-25-analyzer-metadata-1",
-        "c5ee2b636bdb84aab5ac6e1a89a03ce45091dd0275c18318727c180d53b99ee8",
+        "9d1b53185fde7cfc219d1c2c3cac33790d01080ba833484a7a6306e6ba0cf788",
     ),
     "same-cycle": (
         "2026-12-25-analyzer-metadata-1",
-        "68e322e6d6a1948e8950e9de8bace1d333296851b47b97743a23aaed0a65e2a2",
+        "106eef376702fa42c9391c2f714492546f6f09f7e2dfd4f33994420754c67598",
     ),
     "sfc": (
         "2026-12-25-analyzer-metadata-1",
-        "e1cd8cd84e8bcd5a8db4349311ec5f3dfcfb1871fcc35f7cbfadbd50915355a8",
+        "f2ac10563e0b665eae660f14ea63c8814380bcf157b9a873eb095d5b6a65d939",
     ),
     "string-capacity": (
         "2026-12-25-analyzer-metadata-1",
-        "88f6c5d835f72460c232cc455287bb491281942add9b4c111021aacf94c2b0fa",
+        "e261aa2e1b7f2c753e1ef3935f6d27a1a6d338c8f00638a9924041b11f74bea0",
     ),
     "string-style": (
         "2026-12-25-analyzer-metadata-1",
-        "88f6c5d835f72460c232cc455287bb491281942add9b4c111021aacf94c2b0fa",
+        "e261aa2e1b7f2c753e1ef3935f6d27a1a6d338c8f00638a9924041b11f74bea0",
     ),
     "variables": (
         "2026-12-25-analyzer-metadata-1",
-        "4cc6409ca38c4e9d475795f2d07b11e302e0da8fe0ea9e8a2ba8c7bfb4354c65",
+        "aa418dcabc136eae7f78b3de1db2ceb5cf014d113055f64d56628ea9b5034c9f",
     ),
 }
 

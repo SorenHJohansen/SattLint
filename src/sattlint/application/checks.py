@@ -20,7 +20,14 @@ from sattlint.parser_api import BasePicture
 from .. import config as config_module
 from ..analyzers import registry as analysis_dispatch_module
 from ..analyzers.framework import AnalyzerSpec
-from ..cache import AnalysisReportCache, ManifestSnapshot, compute_analysis_report_cache_key, get_cache_dir_or_none
+from ..cache import (
+    AnalysisReportCache,
+    ManifestSnapshot,
+    UnitResultCache,
+    build_unit_result_cache,
+    compute_analysis_report_cache_key,
+    get_cache_dir_or_none,
+)
 from ..cache.decoding import as_object_mapping
 from ..config.types import ConfigDict
 from ..config.validation import target_exists
@@ -542,6 +549,13 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         get_cache_dir_fn=resolved_get_cache_dir,
         analyzer_versions=analyzer_versions,
     )
+    # The per-unit result cache follows the same use_cache gate: --no-cache
+    # disables both the report cache and the unit result cache.
+    unit_result_cache: UnitResultCache | None = None
+    if use_cache:
+        cache_dir = resolved_get_cache_dir() if resolved_get_cache_dir is not None else get_cache_dir_or_none()
+        if cache_dir is not None:
+            unit_result_cache = build_unit_result_cache(cache_dir)
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.
@@ -570,6 +584,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
         build_module_tree=build_module_tree,
         progress=progress,
         report_detail=report_detail,
+        unit_result_cache=unit_result_cache,
     )
     try:
         with project_loading_module.parser_discovery_session(

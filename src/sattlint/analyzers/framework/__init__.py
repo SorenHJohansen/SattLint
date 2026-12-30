@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from enum import StrEnum
 from time import perf_counter
 from typing import Any, Literal, Protocol, cast
 
@@ -21,6 +20,7 @@ from ...findings.issue import Findings, Issue, ReportIssue, empty_issues, format
 from ...findings.kinds import FINDING_KINDS, FindingKindMetadata
 from ...models.project_graph import ProjectGraph
 from ...models.severity import Severity
+from ._cache_metadata import AnalyzerInputArtifact, AnalyzerInputScope, AnalyzerOutputGranularity
 from ._shared_analysis import (
     AnalysisSharedArtifacts,
     FieldUsageOnlyAnalyzer,
@@ -34,34 +34,6 @@ from ._shared_analysis import (
 
 type AnalyzerCategory = Literal["correctness", "heuristic", "style"]
 type AnalyzerScope = Literal["per-target", "per-run"]
-
-
-class AnalyzerInputScope(StrEnum):
-    """How much of the project an analyzer reads to produce its findings."""
-
-    UNIT = "unit"  # reads only the target unit's own AST + shared artifacts
-    CLOSURE = "closure"  # reads the target unit plus its dependency closure
-    TARGET_GRAPH = "target-graph"  # reads the full target invocation graph
-    PROJECT = "project"  # reads across targets (current per-run scope)
-
-
-class AnalyzerOutputGranularity(StrEnum):
-    """How findings map back to units."""
-
-    PER_UNIT = "per-unit"  # findings attributable to one unit
-    PER_TARGET = "per-target"  # findings aggregated across the target
-
-
-class AnalyzerInputArtifact(StrEnum):
-    """External artifacts an analyzer reads beyond the unit's own AST."""
-
-    SIDECAR = "sidecar"  # .l/.z dependency files
-    GRAPHICS = "graphics"  # .g/.y companion files
-    DISTRIBUTION = "distribution"  # distribution companion files
-    ICF = "icf"  # .icf connection files
-    ROOT_LISTING = "root-listing"  # directory contents of configured roots
-    INVOCATION_PATHS = "invocation-paths"  # module type invocation paths/parameter mappings
-
 
 __all__ = [
     "FINDING_KINDS",
