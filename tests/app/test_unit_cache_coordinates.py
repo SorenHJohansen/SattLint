@@ -27,6 +27,7 @@ from sattlint.application.analyzer_workers import (
     _icf_digest,
     _invocation_path_digest,
 )
+from sattlint.cache import UNIT_RESULT_MODEL_VERSION, CachedFinding, UnitResultRecord
 from sattlint.config.types import ConfigDict
 
 
@@ -451,30 +452,7 @@ class TestUnitCacheCoordinatesWiring:
     def test_caches_when_min_cache_runtime_ms_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Analyzers with min_cache_runtime_ms=0.0 (default) use the cache normally."""
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-
-        project = MagicMock()
-        adapter = MagicMock()
-        adapter.unit_datecode_digest.return_value = "unit-snap-digest"
-        adapter.boundary_datecode_digest.return_value = "boundary-sha"
-
-        program = MagicMock()
-        program.graphics = None
-        program.distribution_path = None
-        project.get.return_value = program
-        project.source_snapshots = {}
-
-        graph = MagicMock()
-        graph.project = project
-        graph.program_name_for.return_value = "Main"
-
-        context = MagicMock()
-        context.base_picture = MagicMock()
-
-        run = MagicMock()
-        run.graph = graph
-        run.context = context
-        run.cfg = {}
-
+        run, adapter = _trusted_adapter_run()
         spec = _make_spec()
 
         with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
@@ -482,3 +460,225 @@ class TestUnitCacheCoordinatesWiring:
 
         assert result is not None
         assert result[0] == "Main"
+
+
+def _trusted_adapter_run() -> tuple[MagicMock, MagicMock]:
+    """A run double and SnapshotAdapter double with trusted datecode digests."""
+    project = MagicMock()
+    project.source_snapshots = {}
+
+    adapter = MagicMock()
+    adapter.unit_datecode_digest.return_value = "unit-snap-digest"
+    adapter.boundary_datecode_digest.return_value = "boundary-sha"
+
+    program = MagicMock()
+    program.graphics = None
+    program.distribution_path = None
+    project.get.return_value = program
+
+    graph = MagicMock()
+    graph.project = project
+    graph.program_name_for.return_value = "Main"
+
+    context = MagicMock()
+    context.base_picture = MagicMock()
+
+    run = MagicMock()
+    run.graph = graph
+    run.context = context
+    run.cfg = {}
+    return run, adapter
+
+
+class TestLazyBoundaryDigest:
+    """Prove the boundary digest is computed only for scopes that need it."""
+
+    def test_unit_scope_never_calls_boundary_datecode_digest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """UNIT-scope analyzers read no dependency boundary, so the expensive
+        boundary digest (which reads and hashes every dependency source file)
+        must not be computed at all."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run, adapter = _trusted_adapter_run()
+        spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is not None
+        assert result[0] == "Main"
+        assert result[1] == "unit-snap-digest"
+        adapter.boundary_datecode_digest.assert_not_called()
+
+    def test_unit_scope_passes_none_boundary_digest_to_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The cache key payload excludes the boundary digest for UNIT scope,
+        so passing None is safe and correct."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run, adapter = _trusted_adapter_run()
+        spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
+
+        with (
+            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
+            patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key,
+        ):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is not None
+        assert mock_key.call_args.kwargs["referenced_boundary_digest"] is None
+        adapter.boundary_datecode_digest.assert_not_called()
+
+    def test_closure_scope_computes_boundary_digest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """CLOSURE-scope analyzers read the dependency boundary, so the
+        boundary digest must be computed and included in the cache key."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run, adapter = _trusted_adapter_run()
+        spec = _make_spec(input_scope=AnalyzerInputScope.CLOSURE)
+
+        with (
+            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
+            patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key,
+        ):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is not None
+        adapter.boundary_datecode_digest.assert_called_once_with("Main")
+        assert mock_key.call_args.kwargs["referenced_boundary_digest"] == "boundary-sha"
+
+    def test_target_graph_scope_computes_boundary_digest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """TARGET_GRAPH-scope analyzers read the full invocation graph, so
+        the boundary digest must be computed."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run, adapter = _trusted_adapter_run()
+        spec = _make_spec(input_scope=AnalyzerInputScope.TARGET_GRAPH)
+
+        with (
+            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
+            patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key,
+        ):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is not None
+        adapter.boundary_datecode_digest.assert_called_once_with("Main")
+        assert mock_key.call_args.kwargs["referenced_boundary_digest"] == "boundary-sha"
+
+    def test_closure_scope_fails_closed_when_boundary_digest_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A None boundary digest for CLOSURE scope means untrusted datecodes
+        in the dependency boundary, which must fail closed."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run, adapter = _trusted_adapter_run()
+        adapter.boundary_datecode_digest.return_value = None
+        spec = _make_spec(input_scope=AnalyzerInputScope.CLOSURE)
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is None
+
+    def test_closure_scope_fails_closed_when_boundary_digest_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An exception during boundary digest computation fails closed."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run, adapter = _trusted_adapter_run()
+        adapter.boundary_datecode_digest.side_effect = OSError("disk read failed")
+        spec = _make_spec(input_scope=AnalyzerInputScope.CLOSURE)
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is None
+
+    def test_unit_scope_succeeds_even_when_boundary_digest_would_raise(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """UNIT scope never calls the boundary digest, so an exception there
+        is irrelevant. This proves the call is truly skipped, not just
+        tolerated."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run, adapter = _trusted_adapter_run()
+        adapter.boundary_datecode_digest.side_effect = OSError("must never be called")
+        spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            result = analyzer_workers._unit_cache_coordinates(run, spec)
+
+        assert result is not None
+        adapter.boundary_datecode_digest.assert_not_called()
+
+
+class TestAnalyzeJobComputesCoordinatesOnce:
+    """Prove _unit_cache_coordinates runs at most once per analyze_job call."""
+
+    def test_coordinates_computed_once_on_cache_miss_then_save(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """On a cache miss the analyzer runs and the result is saved. The
+        coordinates must be computed once, not once for load and again for
+        save."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
+
+        cache = MagicMock()
+        cache.load.return_value = None
+
+        run, adapter = _trusted_adapter_run()
+        run.unit_result_cache = cache
+        run.specs = {spec.key: spec}
+        run.target_name = "TargetA"
+        run.report_detail = "full"
+        run.report_cache = None
+        run.report_cache_key = MagicMock(return_value="key")
+        run.snapshot_cache = None
+
+        report = MagicMock()
+        report.phase_timings = None
+        report.summary.return_value = "summary"
+        report.issues = []
+
+        monkeypatch.setattr(
+            analyzer_workers.report_cache_module,
+            "run_with_analysis_report_cache",
+            MagicMock(return_value=report),
+        )
+        monkeypatch.setattr(analyzer_workers, "extract_report_findings", MagicMock(return_value=()))
+
+        with (
+            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
+            patch.object(
+                analyzer_workers,
+                "_unit_cache_coordinates",
+                wraps=analyzer_workers._unit_cache_coordinates,
+            ) as mock_coords,
+        ):
+            analyzer_workers.analyze_job(run, spec.key)
+
+        assert mock_coords.call_count == 1
+        cache.save.assert_called_once()
+
+    def test_coordinates_computed_once_on_cache_hit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """On a cache hit the analyzer is skipped. Coordinates are computed
+        once for the load and never again."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
+
+        record = UnitResultRecord(
+            key_digest="entry-digest",
+            analyzer_key=spec.key,
+            unit_key="Main",
+            findings=(CachedFinding(kind="unused", message="cached"),),
+            shared_facts={},
+            record_schema_version=UNIT_RESULT_MODEL_VERSION,
+            written_at_ns=0,
+        )
+        cache = MagicMock()
+        cache.load.return_value = record
+
+        run, adapter = _trusted_adapter_run()
+        run.unit_result_cache = cache
+        run.specs = {spec.key: spec}
+
+        with (
+            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
+            patch.object(
+                analyzer_workers,
+                "_unit_cache_coordinates",
+                wraps=analyzer_workers._unit_cache_coordinates,
+            ) as mock_coords,
+        ):
+            analyzer_workers.analyze_job(run, spec.key)
+
+        assert mock_coords.call_count == 1
+        cache.save.assert_not_called()
