@@ -549,11 +549,14 @@ def test_textual_no_project_gates_analyze_setup_and_results() -> None:
     asyncio.run(_run())
 
 
-# Windows has no SIGKILL, killpg, or getpgid; the POSIX tests that use them
-# are skipped there. The fallbacks keep the module importable on Windows.
+# Windows has no SIGKILL, killpg, getpgid, POLLHUP, or POLLERR; the POSIX
+# tests that use them are skipped there. The fallbacks keep the module
+# importable on Windows.
 _SIGKILL: signal.Signals = cast("signal.Signals", getattr(signal, "SIGKILL", signal.SIGTERM))
 _KILLPG = getattr(os, "killpg", None)
 _GETPGID = getattr(os, "getpgid", None)
+_POLLHUP: int = getattr(select, "POLLHUP", 0)
+_POLLERR: int = getattr(select, "POLLERR", 0)
 
 
 def test_watch_stdin_for_eof_returns_on_win32() -> None:
@@ -600,7 +603,7 @@ def test_watch_stdin_for_eof_exits_on_pollhup() -> None:
             pass
 
         def poll(self, timeout: int) -> list[tuple[int, int]]:
-            return [(0, select.POLLHUP)]
+            return [(0, _POLLHUP)]
 
     with (
         patch.object(sys, "platform", "linux"),
@@ -628,7 +631,7 @@ def test_watch_stdin_for_eof_exits_on_pollerr() -> None:
             pass
 
         def poll(self, timeout: int) -> list[tuple[int, int]]:
-            return [(0, select.POLLERR)]
+            return [(0, _POLLERR)]
 
     with (
         patch.object(sys, "platform", "linux"),
