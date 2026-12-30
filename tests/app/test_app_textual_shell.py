@@ -14,7 +14,6 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 from unittest.mock import patch
 
 import pytest
@@ -552,7 +551,14 @@ def test_textual_no_project_gates_analyze_setup_and_results() -> None:
 # Windows has no SIGKILL, killpg, getpgid, POLLHUP, or POLLERR; the POSIX
 # tests that use them are skipped there. The fallbacks keep the module
 # importable on Windows.
-_SIGKILL: signal.Signals = cast("signal.Signals", getattr(signal, "SIGKILL", signal.SIGTERM))
+def _get_sigkill() -> signal.Signals:
+    try:
+        return signal.SIGKILL
+    except AttributeError:
+        return signal.SIGTERM
+
+
+_SIGKILL = _get_sigkill()
 _KILLPG = getattr(os, "killpg", None)
 _GETPGID = getattr(os, "getpgid", None)
 _POLLHUP: int = getattr(select, "POLLHUP", 0)
