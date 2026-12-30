@@ -245,6 +245,12 @@ def _unit_cache_coordinates(
     when any declaration is untrusted (missing datecode, conflict, duplicate,
     incomplete range), which fails closed.
 
+    The boundary digest reads, hashes, and decodes every dependency source
+    file, so it is computed only for CLOSURE and TARGET_GRAPH scopes that
+    read the dependency boundary. UNIT-scope analyzers pass ``None`` for the
+    boundary digest, which ``compute_unit_result_cache_key`` excludes from
+    the key payload for those scopes.
+
     Artifact digests (sidecar, graphics, distribution, ICF, invocation paths)
     are computed only when the analyzer declares the corresponding artifact in
     ``input_artifacts``. This is the scope-aware invalidation: an edit to an
@@ -273,7 +279,6 @@ def _unit_cache_coordinates(
         adapter = SnapshotAdapter(project)
         unit_name = run.graph.program_name_for(run.context.base_picture)
         unit_digest = adapter.unit_datecode_digest(unit_name)
-        boundary_digest = adapter.boundary_datecode_digest(unit_name)
     except (KeyError, ValueError, TypeError, AttributeError, OSError):
         return None
 
@@ -281,8 +286,18 @@ def _unit_cache_coordinates(
     # missing datecode, incomplete range). Never serve a stale result.
     if unit_digest is None:
         return None
-    if input_scope in (AnalyzerInputScope.CLOSURE, AnalyzerInputScope.TARGET_GRAPH) and boundary_digest is None:
-        return None
+
+    # The boundary digest reads, hashes, and decodes every dependency source
+    # file, so compute it only for scopes that read the dependency boundary.
+    # UNIT-scope analyzers never include it in the cache key.
+    boundary_digest: str | None = None
+    if input_scope in (AnalyzerInputScope.CLOSURE, AnalyzerInputScope.TARGET_GRAPH):
+        try:
+            boundary_digest = adapter.boundary_datecode_digest(unit_name)
+        except (KeyError, ValueError, TypeError, AttributeError, OSError):
+            return None
+        if boundary_digest is None:
+            return None
 
     # Compute artifact digests only for artifacts the analyzer declares.
     # compute_unit_result_cache_key includes each digest in the key payload
@@ -335,7 +350,10 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     presented_cache_hit = False
 
     # Per-unit result cache: skip the analyzer entirely when a proven-current
-    # entry exists for this unit.
+    # entry exists for this unit. Coordinates are computed once here and
+    # reused for the save path below, so the expensive digest computation
+    # runs at most once per analyzer per target.
+    coords: tuple[str, str, str] | None = None
     if run.unit_result_cache is not None:
         coords = _unit_cache_coordinates(run, spec)
         if coords is not None:
@@ -389,18 +407,17 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     summary_text = report.summary() if run.report_detail == "full" else None
     findings = extract_report_findings(report, default_name=run.target_name)
 
-    # Save to the per-unit result cache for future warm runs.
-    if run.unit_result_cache is not None:
-        coords = _unit_cache_coordinates(run, spec)
-        if coords is not None:
-            unit_key, unit_snapshot_digest, entry_digest = coords
-            run.unit_result_cache.save(
-                spec,
-                unit_key=unit_key,
-                unit_snapshot_digest=unit_snapshot_digest,
-                entry_digest=entry_digest,
-                findings=findings,
-            )
+    # Save to the per-unit result cache for future warm runs, reusing the
+    # coordinates computed before the analyzer ran.
+    if run.unit_result_cache is not None and coords is not None:
+        unit_key, unit_snapshot_digest, entry_digest = coords
+        run.unit_result_cache.save(
+            spec,
+            unit_key=unit_key,
+            unit_snapshot_digest=unit_snapshot_digest,
+            entry_digest=entry_digest,
+            findings=findings,
+        )
 
     return AnalyzerJobResult(
         key=key,
