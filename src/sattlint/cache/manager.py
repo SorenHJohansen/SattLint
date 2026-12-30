@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from threading import Lock
 
@@ -11,17 +12,32 @@ from .classes import AnalysisReportCache
 from .unit_results import UnitResultCache
 
 
+def cache_dir_is_writable(cache_dir: Path) -> bool:
+    """Whether *cache_dir* exists and the process can write to it.
+
+    Used to fall back to read-only mode when the cache directory is not
+    writable, so a read-only mount or a permission change degrades the cache
+    instead of disabling it.
+    """
+    try:
+        return cache_dir.is_dir() and os.access(cache_dir, os.W_OK)
+    except OSError:
+        return False
+
+
 class CacheManager:
     def __init__(
         self,
         cache_dir: Path | None = None,
         *,
         analysis_report_cache_cls: type[AnalysisReportCache] = AnalysisReportCache,
+        unit_result_cache_read_only: bool = False,
     ) -> None:
         resolved_cache_dir = cache_module.get_cache_dir() if cache_dir is None else cache_dir
         self.cache_dir = resolved_cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._analysis_report_cache_cls = analysis_report_cache_cls
+        self._unit_result_cache_read_only = unit_result_cache_read_only
         self._analysis_report_cache: AnalysisReportCache | None = None
         self._unit_result_cache: UnitResultCache | None = None
 
@@ -34,7 +50,7 @@ class CacheManager:
     @property
     def unit_result_cache(self) -> UnitResultCache:
         if self._unit_result_cache is None:
-            self._unit_result_cache = UnitResultCache(self.cache_dir)
+            self._unit_result_cache = UnitResultCache(self.cache_dir, read_only=self._unit_result_cache_read_only)
         return self._unit_result_cache
 
 
@@ -51,11 +67,19 @@ def get_cache_manager(
     cache_dir: Path | None = None,
     *,
     analysis_report_cache_cls: type[AnalysisReportCache] = AnalysisReportCache,
+    unit_result_cache_read_only: bool = False,
 ) -> CacheManager:
     raw_cache_dir = cache_module.get_cache_dir() if cache_dir is None else cache_dir
     resolved_cache_dir = cache_module._normalize_cache_dir(raw_cache_dir)
-    if analysis_report_cache_cls is not AnalysisReportCache:
-        return CacheManager(raw_cache_dir, analysis_report_cache_cls=analysis_report_cache_cls)
+    if analysis_report_cache_cls is not AnalysisReportCache or unit_result_cache_read_only:
+        # A custom report cache class or a read-only unit result cache gets a
+        # fresh manager: the memo keyed by directory alone would otherwise
+        # return a manager whose unit result cache has the wrong mode.
+        return CacheManager(
+            raw_cache_dir,
+            analysis_report_cache_cls=analysis_report_cache_cls,
+            unit_result_cache_read_only=unit_result_cache_read_only,
+        )
 
     with _CACHE_MANAGERS_LOCK:
         manager = _CACHE_MANAGERS.get(resolved_cache_dir)
@@ -85,13 +109,15 @@ def build_analysis_report_cache(
         return None
 
 
-def build_unit_result_cache(cache_dir: Path) -> UnitResultCache | None:
+def build_unit_result_cache(cache_dir: Path, *, read_only: bool = False) -> UnitResultCache | None:
     """Build the unit-result cache, or return ``None`` when the location is unusable.
 
     The unit result cache is an optimisation, so an unwritable or blocked
-    cache location must not stop an analysis run.
+    cache location must not stop an analysis run. When ``read_only`` is true
+    the cache opens for reading only: no directories are created, no entries
+    are written, and no HMAC key is created.
     """
     try:
-        return get_cache_manager(cache_dir).unit_result_cache
+        return get_cache_manager(cache_dir, unit_result_cache_read_only=read_only).unit_result_cache
     except OSError:
         return None

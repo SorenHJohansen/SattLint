@@ -24,6 +24,16 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   signed-envelope, restricted-unpickler, and atomic-write discipline as the
   report cache. `--no-cache` bypasses both the report cache and the per-unit
   result cache.
+- `sattlint analyze --prewarm` populates the per-unit result cache without
+  writing a run record. It runs all selected analyzers, writes cache entries,
+  and exits, which is useful for CI warm-up or pre-populating a cache before
+  an interactive session. `sattlint analyze --cache-read-only` opens the
+  per-unit result cache for reading only: no writes, no eviction, and no
+  signing-key creation. Read-only mode also activates via
+  `analysis.cache_read_only = true` in the project configuration or
+  automatically when the cache directory is not writable. If the HMAC key file
+  does not exist in read-only mode, every entry is a miss because signatures
+  cannot be verified.
 - Analyzer metadata now carries an advisory slow marker for analyzers with a
   noticeably longer measured runtime. No built-in analyzer is currently marked
   slow; the workspace-wide checks were evaluated individually and measured times

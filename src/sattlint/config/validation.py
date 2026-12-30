@@ -49,6 +49,7 @@ VALID_ANALYSIS_KEYS: frozenset[str] = frozenset(
         "icf_project_byte_limit_ceiling",
         "icf_file_limit_ceiling",
         "plugin_settings",
+        "cache_read_only",
     }
 )
 VALID_RUN_HISTORY_KEYS = frozenset({"enabled", "limit"})
@@ -630,6 +631,15 @@ def _analysis_validation_errors(analysis: ConfigObjectMap) -> list[ConfigValidat
                     message=f"analysis.{float_key} must be a positive number",
                 )
             )
+
+    cache_read_only = analysis.get("cache_read_only")
+    if cache_read_only is not None and not isinstance(cache_read_only, bool):
+        errors.append(
+            ConfigValidationError(
+                key_path="analysis.cache_read_only",
+                message="analysis.cache_read_only must be a boolean",
+            )
+        )
 
     return errors
 

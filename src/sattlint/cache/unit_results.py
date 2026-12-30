@@ -199,15 +199,26 @@ class UnitResultCache:
           v<VERSION>-s<SCHEMA>-m<MODEL>-f<FOUNDATION>-p<PARSER>/
             <analyzer_key>/
               <unit_key_digest>.<entry_digest>.pickle
+
+    When ``read_only`` is true the cache opens for reading only: no
+    directories are created, ``save`` and ``clear_analyzer`` are no-ops, and
+    no HMAC key is created. If the key file does not exist every entry is a
+    miss because signatures cannot be verified.
     """
 
-    def __init__(self, cache_dir: Path) -> None:
+    def __init__(self, cache_dir: Path, *, read_only: bool = False) -> None:
+        self._read_only = read_only
         self._root_dir = cache_dir / "unit-results"
         self.cache_dir = self._root_dir / unit_result_cache_generation()
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        if not read_only:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._hits = 0
         self._misses = 0
         self._corrupt_records = 0
+
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
 
     @property
     def hits(self) -> int:
@@ -276,8 +287,11 @@ class UnitResultCache:
         """Store one unit's analyzer result atomically.
 
         Returns ``True`` when the entry was written, ``False`` when the write
-        was refused (for example the payload exceeded the read ceiling).
+        was refused (for example the payload exceeded the read ceiling, or the
+        cache is in read-only mode).
         """
+        if self._read_only:
+            return False
         record = UnitResultRecord(
             key_digest=entry_digest,
             analyzer_key=spec.key,
@@ -301,6 +315,8 @@ class UnitResultCache:
 
     def clear_analyzer(self, analyzer_key: str) -> int:
         """Remove all entries for one analyzer. Returns the count removed."""
+        if self._read_only:
+            return 0
         analyzer_dir = self._analyzer_dir(analyzer_key)
         removed = 0
         try:

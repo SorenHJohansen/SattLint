@@ -39,6 +39,7 @@ from .manager import (
     CacheManager,
     build_analysis_report_cache,
     build_unit_result_cache,
+    cache_dir_is_writable,
     get_cache_manager,
 )
 
@@ -57,6 +58,7 @@ __all__ = [
     "analysis_report_cache_generation",
     "build_analysis_report_cache",
     "build_unit_result_cache",
+    "cache_dir_is_writable",
     "cache_dir_location",
     "cacheable_report_payload",
     "capture_manifest_snapshot",

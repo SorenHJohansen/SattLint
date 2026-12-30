@@ -25,6 +25,7 @@ from ..cache import (
     ManifestSnapshot,
     UnitResultCache,
     build_unit_result_cache,
+    cache_dir_is_writable,
     compute_analysis_report_cache_key,
     get_cache_dir_or_none,
 )
@@ -104,6 +105,20 @@ def _iter_loaded_projects(
 
 def _target_is_library(cfg: ConfigDict, project_bp: BasePicture, graph: ProjectGraph) -> bool:
     return project_application.target_is_library(cfg, project_bp, graph)
+
+
+def _cache_read_only_from_config(cfg: ConfigDict) -> bool:
+    """Whether the analysis config requests read-only cache mode.
+
+    Reads ``analysis.cache_read_only`` from the project configuration. The
+    key is optional; a missing or non-boolean value means read-write.
+    """
+    analysis = cast(object, cfg.get("analysis"))
+    if not isinstance(analysis, Mapping):
+        return False
+    section = cast(Mapping[str, object], analysis)
+    value = section.get("cache_read_only")
+    return value is True
 
 
 def _missing_configured_targets(cfg: ConfigDict) -> tuple[str, ...]:
@@ -411,6 +426,7 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     progress: ProgressCallback | None = None,
     report_detail: ReportDetail = "full",
     get_cache_dir_fn: Callable[[], Path | None] | None = None,
+    cache_read_only: bool = False,
 ) -> ChecksRunResult:
     uses_default_loader = iter_loaded_projects_fn is None
     resolved_iter_loaded_projects = _iter_loaded_projects if uses_default_loader else iter_loaded_projects_fn
@@ -555,7 +571,14 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
     if use_cache:
         cache_dir = resolved_get_cache_dir() if resolved_get_cache_dir is not None else get_cache_dir_or_none()
         if cache_dir is not None:
-            unit_result_cache = build_unit_result_cache(cache_dir)
+            # Read-only mode activates via the explicit flag, the analysis
+            # config, or automatically when the cache directory is not
+            # writable. A read-only cache still serves hits; it just never
+            # writes, evicts, or creates a signing key.
+            effective_read_only = cache_read_only or _cache_read_only_from_config(cfg)
+            if not effective_read_only:
+                effective_read_only = not cache_dir_is_writable(cache_dir)
+            unit_result_cache = build_unit_result_cache(cache_dir, read_only=effective_read_only)
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.
@@ -707,6 +730,7 @@ def run_checks_result(
     self_check_fn: Callable[[Mapping[str, object]], bool] | None = None,
     emit_output: Callable[[str], None] | None = None,
     report_detail: ReportDetail = "full",
+    cache_read_only: bool = False,
 ) -> ChecksRunResult:
     emit = output_module.emit_output if emit_output is None else emit_output
     return collect_run_checks_result(
@@ -723,6 +747,7 @@ def run_checks_result(
         self_check_fn=self_check_fn,
         emit_output=emit,
         report_detail=report_detail,
+        cache_read_only=cache_read_only,
     )
 
 
