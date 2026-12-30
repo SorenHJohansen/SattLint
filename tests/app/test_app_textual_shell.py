@@ -555,10 +555,12 @@ if os.name == "nt":
     _SIGKILL: signal.Signals = signal.SIGTERM
     _POLLHUP: int = 0
     _POLLERR: int = 0
+    _POLLIN: int = 0
 else:
     _SIGKILL = signal.SIGKILL
     _POLLHUP = select.POLLHUP
     _POLLERR = select.POLLERR
+    _POLLIN = select.POLLIN
 
 
 # Tests that patch select.poll require the attribute to exist. On Windows,
@@ -678,7 +680,7 @@ def test_watch_stdin_for_eof_continues_on_non_hup_events() -> None:
             nonlocal poll_count
             poll_count += 1
             if poll_count == 1:
-                return [(0, select.POLLIN)]
+                return [(0, _POLLIN)]
             return [(0, _POLLHUP)]
 
     with (
