@@ -91,6 +91,27 @@ def analyzer_jobs(analyzer_keys: Sequence[str]) -> tuple[tuple[str, ...], ...]:
     return tuple(jobs)
 
 
+def _publishes_shared_artifacts_for_selected_consumers(run: AnalyzerRun, key: str) -> bool:
+    """Whether *key* publishes shared artifacts that a selected group member consumes.
+
+    Analyzers earlier in a ``SEQUENTIAL_GROUPS`` entry publish state that later
+    members read through ``AnalysisSharedArtifacts``. The per-unit result cache
+    returns early on a hit without running the analyzer body, so the publish
+    never happens and consumers silently fall back to re-doing the producer's
+    work. When a consumer is selected, the producer must run so the shared
+    artifacts are available; the cache is skipped for that producer.
+    """
+    selected = set(run.specs)
+    for group in SEQUENTIAL_GROUPS:
+        if key not in group:
+            continue
+        key_index = group.index(key)
+        for later_key in group[key_index + 1 :]:
+            if later_key in selected:
+                return True
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class AnalyzerRun:
     """Everything one per-target analyzer needs, prepared before the loop."""
@@ -342,9 +363,15 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     started_at = perf_counter()
     presented_cache_hit = False
 
+    # Analyzers that publish shared artifacts for selected SEQUENTIAL_GROUP
+    # consumers must run their body on every pass: the per-unit cache early
+    # return would skip the publication and force consumers onto their slow
+    # path. Skip the cache entirely for these producers.
+    cache_skipped_for_shared_artifacts = _publishes_shared_artifacts_for_selected_consumers(run, key)
+
     # Per-unit result cache: skip the analyzer entirely when a proven-current
     # entry exists for this unit.
-    if run.unit_result_cache is not None:
+    if run.unit_result_cache is not None and not cache_skipped_for_shared_artifacts:
         coords = _unit_cache_coordinates(run, spec)
         if coords is not None:
             unit_key, unit_snapshot_digest, entry_digest = coords
@@ -398,7 +425,7 @@ def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
     findings = extract_report_findings(report, default_name=run.target_name)
 
     # Save to the per-unit result cache for future warm runs.
-    if run.unit_result_cache is not None:
+    if run.unit_result_cache is not None and not cache_skipped_for_shared_artifacts:
         coords = _unit_cache_coordinates(run, spec)
         if coords is not None:
             unit_key, unit_snapshot_digest, entry_digest = coords

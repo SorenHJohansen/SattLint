@@ -321,6 +321,130 @@ class TestAnalyzeJobUnitResultCache:
         assert save_kwargs["unit_snapshot_digest"] == "unit-snapshot-digest"
         assert save_kwargs["findings"] == job.result.findings
 
+    def test_skips_cache_for_sequential_group_producer_with_selected_consumer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """When variables and datatype-fields are both selected, variables must run
+        to publish shared artifacts. The unit cache is skipped entirely."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        variables_spec = _make_spec(key="variables")
+        datatype_fields_spec = _make_spec(
+            key="datatype-fields",
+            input_scope=AnalyzerInputScope.PROJECT,
+            output_granularity=AnalyzerOutputGranularity.PER_TARGET,
+            result_cache_version="",
+        )
+        cache = MagicMock()
+        cache.load.return_value = UnitResultRecord(
+            key_digest="entry-digest",
+            analyzer_key="variables",
+            unit_key="Main",
+            findings=(CachedFinding(kind="unused", message="cached issue", module_path=("Main",)),),
+            shared_facts={},
+            record_schema_version=UNIT_RESULT_MODEL_VERSION,
+            written_at_ns=0,
+        )
+        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run.specs = {"variables": variables_spec, "datatype-fields": datatype_fields_spec}
+
+        report = ReportDouble(summary="fresh summary", issues=[Issue(kind="unused", message="fresh issue")])
+
+        def fake_report_cache(graph: object, **kwargs: Any) -> object:
+            del graph
+            run_fn = cast(Callable[[], object], kwargs["run_fn"])
+            return run_fn()
+
+        def fake_dispatch(spec_arg: object, context: object) -> object:
+            del spec_arg, context
+            return report
+
+        monkeypatch.setattr(analyzer_workers.report_cache_module, "run_with_analysis_report_cache", fake_report_cache)
+        monkeypatch.setattr(analyzer_workers.analysis_dispatch_module, "run_registry_analyzer", fake_dispatch)
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), "variables")
+
+        # The analyzer ran normally instead of taking the cache early return.
+        assert job.result.report_kind == "ReportDouble"
+        assert job.result.summary == "fresh summary"
+        # The cache was never consulted: no load, no save.
+        cache.load.assert_not_called()
+        cache.save.assert_not_called()
+
+    def test_uses_cache_for_sequential_group_producer_without_selected_consumer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """When variables runs alone, the unit cache applies normally."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        spec = _make_spec(key="variables")
+        record = UnitResultRecord(
+            key_digest="entry-digest",
+            analyzer_key=spec.key,
+            unit_key="Main",
+            findings=(CachedFinding(kind="unused", message="cached issue", module_path=("Main",)),),
+            shared_facts={},
+            record_schema_version=UNIT_RESULT_MODEL_VERSION,
+            written_at_ns=0,
+        )
+        cache = MagicMock()
+        cache.load.return_value = record
+        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run.specs = {spec.key: spec}
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), spec.key)
+
+        assert job.result.report_kind == "UnitResultCache"
+        assert job.result.issue_count == 1
+        cache.load.assert_called_once()
+        cache.save.assert_not_called()
+
+    def test_skips_cache_for_sequential_group_producer_with_same_cycle_selected(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """When variables and same-cycle are both selected, variables must run."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        variables_spec = _make_spec(key="variables")
+        same_cycle_spec = _make_spec(
+            key="same-cycle",
+            input_scope=AnalyzerInputScope.UNIT,
+            output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            result_cache_version="",
+        )
+        cache = MagicMock()
+        cache.load.return_value = UnitResultRecord(
+            key_digest="entry-digest",
+            analyzer_key="variables",
+            unit_key="Main",
+            findings=(CachedFinding(kind="unused", message="cached issue", module_path=("Main",)),),
+            shared_facts={},
+            record_schema_version=UNIT_RESULT_MODEL_VERSION,
+            written_at_ns=0,
+        )
+        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run.specs = {"variables": variables_spec, "same-cycle": same_cycle_spec}
+
+        report = ReportDouble(summary="fresh summary", issues=[Issue(kind="unused", message="fresh issue")])
+
+        def fake_report_cache(graph: object, **kwargs: Any) -> object:
+            del graph
+            run_fn = cast(Callable[[], object], kwargs["run_fn"])
+            return run_fn()
+
+        def fake_dispatch(spec_arg: object, context: object) -> object:
+            del spec_arg, context
+            return report
+
+        monkeypatch.setattr(analyzer_workers.report_cache_module, "run_with_analysis_report_cache", fake_report_cache)
+        monkeypatch.setattr(analyzer_workers.analysis_dispatch_module, "run_registry_analyzer", fake_dispatch)
+
+        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
+            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), "variables")
+
+        assert job.result.report_kind == "ReportDouble"
+        cache.load.assert_not_called()
+        cache.save.assert_not_called()
+
 
 # --- checks: cache_read_only resolution branches -----------------------------
 

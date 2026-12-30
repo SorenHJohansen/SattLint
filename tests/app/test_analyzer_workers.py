@@ -1,4 +1,4 @@
-# pyright: reportUnknownLambdaType=false
+# pyright: reportUnknownLambdaType=false, reportPrivateUsage=false
 """Tests for the in-process analyzer execution helpers."""
 
 from __future__ import annotations
@@ -202,3 +202,59 @@ def test_same_cycle_is_grouped_after_variables_for_shared_artifacts() -> None:
     assert analyzer_workers.analyzer_jobs(("variables", "datatype-fields", "same-cycle")) == (
         ("variables", "datatype-fields", "same-cycle"),
     )
+
+
+def test_publishes_shared_artifacts_for_selected_consumers_variables_alone() -> None:
+    """When variables runs alone, no consumer is selected, so the cache applies."""
+    run = make_run(specs={"variables": make_spec("variables", lambda context: ReportDouble())})
+
+    assert analyzer_workers._publishes_shared_artifacts_for_selected_consumers(run, "variables") is False
+
+
+def test_publishes_shared_artifacts_for_selected_consumers_variables_with_datatype_fields() -> None:
+    """When datatype-fields is selected, variables must run to publish shared artifacts."""
+    run = make_run(
+        specs={
+            "variables": make_spec("variables", lambda context: ReportDouble()),
+            "datatype-fields": make_spec("datatype-fields", lambda context: ReportDouble()),
+        }
+    )
+
+    assert analyzer_workers._publishes_shared_artifacts_for_selected_consumers(run, "variables") is True
+
+
+def test_publishes_shared_artifacts_for_selected_consumers_variables_with_same_cycle() -> None:
+    """When same-cycle is selected, variables must run to publish shared artifacts."""
+    run = make_run(
+        specs={
+            "variables": make_spec("variables", lambda context: ReportDouble()),
+            "same-cycle": make_spec("same-cycle", lambda context: ReportDouble()),
+        }
+    )
+
+    assert analyzer_workers._publishes_shared_artifacts_for_selected_consumers(run, "variables") is True
+
+
+def test_publishes_shared_artifacts_for_selected_consumers_datatype_fields_is_not_a_producer() -> None:
+    """datatype-fields is a consumer, not a producer; the cache decision does not apply to it."""
+    run = make_run(
+        specs={
+            "variables": make_spec("variables", lambda context: ReportDouble()),
+            "datatype-fields": make_spec("datatype-fields", lambda context: ReportDouble()),
+        }
+    )
+
+    assert analyzer_workers._publishes_shared_artifacts_for_selected_consumers(run, "datatype-fields") is False
+
+
+def test_publishes_shared_artifacts_for_selected_consumers_unrelated_analyzer() -> None:
+    """Analyzers outside SEQUENTIAL_GROUPS are never affected."""
+    run = make_run(
+        specs={
+            "variables": make_spec("variables", lambda context: ReportDouble()),
+            "datatype-fields": make_spec("datatype-fields", lambda context: ReportDouble()),
+            "sfc": make_spec("sfc", lambda context: ReportDouble()),
+        }
+    )
+
+    assert analyzer_workers._publishes_shared_artifacts_for_selected_consumers(run, "sfc") is False
