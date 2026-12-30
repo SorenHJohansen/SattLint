@@ -465,6 +465,11 @@ class _ActionsHost(_QueryHost, Protocol):
     def _refresh_analysis_duration_model(self) -> None: ...
 
 
+def _discard_output(_message: str) -> None:
+    """Swallow output for background work that must stay silent."""
+    return None
+
+
 def _styled_output_text(*segments: tuple[str, str]) -> Text:
     text = Text()
     for segment, style in segments:
@@ -1245,17 +1250,15 @@ def _start_action(
     clear_dirty_on_success: bool = False,
     cancellable: bool = False,
 ) -> None:
+    # Cancel any background prewarm before starting a user-initiated action.
+    # Prewarm never holds _busy, so this is separate from the busy guard below.
+    # The user action proceeds immediately; the prewarm unwinds on its own.
+    if action_id != "action-prewarm" and self._prewarm_coordinator.is_running:
+        self._prewarm_coordinator.cancel_active(wait=False)
+
     if self._busy:
-        if self._active_job_action_id == "action-prewarm" and action_id != "action-prewarm":
-            if not self._prewarm_coordinator.cancel_active(wait=True):
-                self._write_output("Waiting for the background cache prewarm to stop before starting another action.")
-                return
-            self._busy = False
-            self._active_cancellation = None
-            self._cancel_requested = False
-        else:
-            self._write_output("Another action is still running. Wait for it to finish first.")
-            return
+        self._write_output("Another action is still running. Wait for it to finish first.")
+        return
 
     self._action_run_id += 1
     run_id = self._action_run_id
@@ -1736,19 +1739,28 @@ def _start_project_prewarm_action(
     selected_keys: tuple[str, ...],
     token: ProjectGenerationToken | None = None,
 ) -> None:
+    """Start a background prewarm without blocking the UI.
+
+    Prewarm runs on a daemon thread coordinated by ``PrewarmCoordinator``
+    rather than through ``_start_action``: it never sets ``_busy``, so the
+    user can edit analyzers, targets, and settings while it runs. A
+    configuration save advances the generation token, which cancels the
+    stale prewarm and schedules a fresh probe. When the user starts an
+    analysis run, ``_start_action`` cancels the prewarm first and locks the
+    app as usual. Output is silent unless the prewarm reports issues.
+    """
     prewarm_fn = self._prewarm_report_cache_fn
     expected_token = self._prewarm_coordinator.token if token is None else token
     if (
         prewarm_fn is None
         or self._project_path != project_path
-        or self._busy
         or not self._project_loaded()
         or not self._prewarm_coordinator.is_current(expected_token)
     ):
         return
 
-    def _run_prewarm(cancellation: AnalysisCancellation | None = None) -> None:
-        active_cancellation = AnalysisCancellation() if cancellation is None else cancellation
+    def _run_prewarm() -> None:
+        active_cancellation = AnalysisCancellation()
         if not self._prewarm_coordinator.begin_job(expected_token, active_cancellation):
             return
         try:
@@ -1759,28 +1771,33 @@ def _start_project_prewarm_action(
                     prewarm_fn,
                     cfg,
                     selected_keys,
-                    emit_output_fn=self._emit_output_from_thread,
+                    emit_output_fn=_discard_output,
                     cancellation=active_cancellation,
                 )
             if active_cancellation.cancelled or not self._prewarm_coordinator.is_current(expected_token):
                 return
-            if ok:
-                self._call_on_ui(self.set_status, "Analysis cache prewarmed.", "success")
-            else:
+            if not ok:
                 self._call_on_ui(
                     self.set_status,
                     "Analysis cache prewarm reported issues. You can continue; reports rebuild on demand.",
                     "warning",
                 )
+        except Exception as exc:  # pragma: no cover - runtime-only fallback  # noqa: BLE001
+            if not active_cancellation.cancelled:
+                self._call_on_ui(
+                    self.set_status,
+                    f"Analysis cache prewarm failed: {exc}. Reports rebuild on demand.",
+                    "warning",
+                )
         finally:
             self._prewarm_coordinator.finish_job(active_cancellation)
 
-    self._start_action("Prewarm analysis cache", _run_prewarm, action_id="action-prewarm", cancellable=True)
+    self._start_action_thread(_run_prewarm, label="Prewarm analysis cache", action_id="action-prewarm")
 
 
 def _refresh_ast_cache_action(self: _ActionsHost) -> None:
     """Explicitly load every target through the parser AST cache."""
-    if self._busy and self._active_job_action_id != "action-prewarm":
+    if self._busy:
         self._write_output("Another action is still running. Wait for it to finish first.")
         return
     if not self._project_loaded():

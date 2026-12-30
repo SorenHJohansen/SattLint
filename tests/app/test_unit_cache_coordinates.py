@@ -266,23 +266,12 @@ class TestUnitCacheCoordinatesWiring:
             fake_compute_key,
         )
 
-        # Build mock project with proven revision
         project = MagicMock()
-        revision = MagicMock()
-        revision.proof_state = analyzer_workers.SnapshotProofState.PROVEN
-        project.snapshot_revision = revision
 
-        # Mock SnapshotAdapter
+        # Mock SnapshotAdapter with trusted datecode digests
         adapter = MagicMock()
-        unit_snapshot = MagicMock()
-        unit_snapshot.digest = "unit-snap-digest"
-        adapter.unit_snapshot_key.return_value = unit_snapshot
-
-        boundary = MagicMock()
-        boundary.sha256 = "boundary-sha"
-        boundary.missing_definition_keys = ()
-        boundary.untrusted_definition_keys = ()
-        adapter.referenced_boundary.return_value = boundary
+        adapter.unit_datecode_digest.return_value = "unit-snap-digest"
+        adapter.boundary_datecode_digest.return_value = "boundary-sha"
 
         sidecar_fp = MagicMock()
         sidecar_fp.sha256 = "sidecar-sha"
@@ -350,20 +339,10 @@ class TestUnitCacheCoordinatesWiring:
         monkeypatch.setattr(analyzer_workers, "compute_unit_result_cache_key", fake_compute_key)
 
         project = MagicMock()
-        revision = MagicMock()
-        revision.proof_state = analyzer_workers.SnapshotProofState.PROVEN
-        project.snapshot_revision = revision
 
         adapter = MagicMock()
-        unit_snapshot = MagicMock()
-        unit_snapshot.digest = "unit-snap-digest"
-        adapter.unit_snapshot_key.return_value = unit_snapshot
-
-        boundary = MagicMock()
-        boundary.sha256 = "boundary-sha"
-        boundary.missing_definition_keys = ()
-        boundary.untrusted_definition_keys = ()
-        adapter.referenced_boundary.return_value = boundary
+        adapter.unit_datecode_digest.return_value = "unit-snap-digest"
+        adapter.boundary_datecode_digest.return_value = "boundary-sha"
 
         program = MagicMock()
         program.graphics = None

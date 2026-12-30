@@ -40,7 +40,7 @@ from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
 from ..core.timings import PhaseTiming
 from ..models.project_graph import ProjectGraph
-from ..parser_api import SattLineProgram, SattLineProject, SnapshotAdapter, SnapshotProofState
+from ..parser_api import SattLineProgram, SattLineProject, SnapshotAdapter
 from ..project import cache as report_cache_module
 from ..project.support import configured_icf_files
 from ..reporting.target_report import normalize_report_target_name
@@ -228,14 +228,22 @@ def _unit_cache_coordinates(
     run: AnalyzerRun,
     spec: AnalyzerSpec,
 ) -> tuple[str, str, str] | None:
-    """Compute ``(unit_key, unit_snapshot_digest, entry_digest)`` for per-unit caching.
+    """Compute ``(unit_key, unit_datecode_digest, entry_digest)`` for per-unit caching.
 
     Returns ``None`` when per-unit caching does not apply: the feature is not
     enabled (``SATTLINT_UNIT_RESULT_CACHE``), the analyzer has not been
     migrated (empty ``result_cache_version``), does not declare per-unit
-    granularity, its scope is PROJECT, the parser project has no proven
-    snapshot revision, or the referenced boundary has missing or untrusted
-    definitions (fail closed: never serve a stale result).
+    granularity, its scope is PROJECT, or any datecode-carrying declaration
+    in the unit or its dependency boundary is untrusted (fail closed: never
+    serve a stale result).
+
+    The cache identity uses datecode-based digests from the parser:
+    ``unit_datecode_digest`` hashes the trusted effective datecodes of all
+    datecode-carrying declarations in the unit, and
+    ``boundary_datecode_digest`` hashes the trusted effective datecodes of
+    visible exported definitions from dependency units. Both return ``None``
+    when any declaration is untrusted (missing datecode, conflict, duplicate,
+    incomplete range), which fails closed.
 
     Artifact digests (sidecar, graphics, distribution, ICF, invocation paths)
     are computed only when the analyzer declares the corresponding artifact in
@@ -260,19 +268,20 @@ def _unit_cache_coordinates(
         return None
 
     project = run.graph.project
-    revision = project.snapshot_revision
-    if revision is None or revision.proof_state != SnapshotProofState.PROVEN:
-        return None
 
     try:
         adapter = SnapshotAdapter(project)
         unit_name = run.graph.program_name_for(run.context.base_picture)
-        unit_snapshot = adapter.unit_snapshot_key(unit_name)
-        boundary = adapter.referenced_boundary(unit_name)
+        unit_digest = adapter.unit_datecode_digest(unit_name)
+        boundary_digest = adapter.boundary_datecode_digest(unit_name)
     except (KeyError, ValueError, TypeError, AttributeError, OSError):
         return None
 
-    if boundary.missing_definition_keys or boundary.untrusted_definition_keys:
+    # Fail closed: None means untrusted datecodes (conflict, duplicate,
+    # missing datecode, incomplete range). Never serve a stale result.
+    if unit_digest is None:
+        return None
+    if input_scope in (AnalyzerInputScope.CLOSURE, AnalyzerInputScope.TARGET_GRAPH) and boundary_digest is None:
         return None
 
     # Compute artifact digests only for artifacts the analyzer declares.
@@ -304,15 +313,15 @@ def _unit_cache_coordinates(
 
     entry_digest = compute_unit_result_cache_key(
         spec,
-        unit_snapshot_digest=unit_snapshot.digest,
-        referenced_boundary_digest=boundary.sha256,
+        unit_snapshot_digest=unit_digest,
+        referenced_boundary_digest=boundary_digest,
         sidecar_digest=sidecar_digest,
         graphics_digest=graphics_digest,
         distribution_digest=distribution_digest,
         icf_digest=icf_digest,
         invocation_path_digest=invocation_path_digest,
     )
-    return (unit_name, unit_snapshot.digest, entry_digest)
+    return (unit_name, unit_digest, entry_digest)
 
 
 def analyze_job(run: AnalyzerRun, key: str) -> AnalyzerJobResult:
