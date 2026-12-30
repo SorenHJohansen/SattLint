@@ -1141,3 +1141,240 @@ def test_build_for_single_resolves_deep_scope_inside_dependency_moduletype() -> 
     assert leaf_context._primary.module_path == ("WorkerType", "Outer", "Inner", "Leaf")
     leaf_local = leaf_context.resolve_variable("LeafLocal")[0]
     assert leaf_local is leaf.localvariables[0]
+
+
+def test_resolve_scope_in_moduletype_expansion_typedef_shape_and_edge_paths() -> None:
+    """Cover the typedef context shape and early-return paths in the expansion resolver.
+
+    The typedef context (build_for_typedef) sets primary=module_type_instance and
+    fallback=module_type. This exercises the ``moduletype_scope = fallback`` branch
+    plus the three early-return paths: path too short, scope missing, and wrong kind.
+    """
+    leaf = SingleModule(header=_hdr("Leaf"), moduledef=None, localvariables=[])
+    frame = FrameModule(header=_hdr("Frame"), moduledef=None, submodules=[leaf])
+    worker_type = ModuleTypeDef(
+        name="WorkerType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[frame],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    worker_instance = ModuleTypeInstance(
+        header=_hdr("Worker"),
+        moduletype_name="WorkerType",
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[worker_type],
+        localvariables=[],
+        submodules=[worker_instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, _issues = _builder(base_picture)
+    root_context = builder.build_for_basepicture()
+    typedef_context = builder.build_for_typedef(
+        worker_type,
+        worker_instance,
+        root_context,
+        module_path=["Root", "Worker"],
+        display_module_path=["Root<BP>", "Worker<MT:WorkerType>"],
+    )
+    assert typedef_context._primary.kind.value == "module_type_instance"
+    assert typedef_context._fallback is not None
+    assert typedef_context._fallback.kind.value == "module_type"
+
+    # Line 1264: primary=module_type_instance + fallback=module_type
+    # means moduletype_scope = fallback. Successful deep resolution.
+    scope, moduletype_scope, _ = builder._resolve_scope_in_moduletype_expansion(
+        typedef_context,
+        ["Root", "Worker", "Frame", "Leaf"],
+        "single_module",
+    )
+    assert scope is not None
+    assert scope.kind.value == "single_module"
+    assert moduletype_scope is typedef_context._fallback
+
+    # Line 1270: len(module_path) <= ancestor_depth (2 <= 2).
+    scope, moduletype_scope, _ = builder._resolve_scope_in_moduletype_expansion(
+        typedef_context,
+        ["Root", "Worker"],
+        "module_type_instance",
+    )
+    assert scope is None
+    assert moduletype_scope is None
+
+    # Line 1276: backend scope lookup returns None (nonexistent child).
+    scope, moduletype_scope, _ = builder._resolve_scope_in_moduletype_expansion(
+        typedef_context,
+        ["Root", "Worker", "Missing"],
+        "single_module",
+    )
+    assert scope is None
+    assert moduletype_scope is None
+
+    # Line 1276: backend scope exists but kind does not match (frame, not single).
+    scope, moduletype_scope, _ = builder._resolve_scope_in_moduletype_expansion(
+        typedef_context,
+        ["Root", "Worker", "Frame"],
+        "single_module",
+    )
+    assert scope is None
+    assert moduletype_scope is None
+
+
+def test_build_for_unresolved_instance_resolves_nested_instance_in_moduletype() -> None:
+    """build_for_unresolved_instance resolves a nested instance through expansion.
+
+    When a ModuleTypeInstance sits inside a frame within a moduletype, the parser
+    does not expand it inline. build_for_unresolved_instance must walk up to the
+    typedef expansion point and resolve the instance scope in the moduletype's own
+    scope graph, covering the resolved-is-not-None path at lines 1438-1440.
+    """
+    inner_type = ModuleTypeDef(
+        name="InnerType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    inner_instance = ModuleTypeInstance(
+        header=_hdr("Inner"),
+        moduletype_name="InnerType",
+        parametermappings=[],
+    )
+    frame = FrameModule(header=_hdr("F"), moduledef=None, submodules=[inner_instance])
+    outer_type = ModuleTypeDef(
+        name="OuterType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[frame],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    outer_instance = ModuleTypeInstance(
+        header=_hdr("Outer"),
+        moduletype_name="OuterType",
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[inner_type, outer_type],
+        localvariables=[],
+        submodules=[outer_instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, _issues = _builder(base_picture)
+    root_context = builder.build_for_basepicture()
+    outer_typedef_context = builder.build_for_typedef(
+        outer_type,
+        outer_instance,
+        root_context,
+        module_path=["Root", "Outer"],
+        display_module_path=["Root<BP>", "Outer<MT:OuterType>"],
+    )
+    frame_context = outer_typedef_context.with_path(
+        ["Root", "Outer", "F"],
+        ["Root<BP>", "Outer<MT:OuterType>", "F<FM>"],
+    )
+    assert frame_context._owns_lexical_scopes is False
+
+    result = builder.build_for_unresolved_instance(
+        inner_instance,
+        frame_context,
+        ["Root", "Outer", "F", "Inner"],
+        ["Root<BP>", "Outer<MT:OuterType>", "F<FM>", "Inner<MT:InnerType>"],
+    )
+    assert result._primary.kind.value == "module_type_instance"
+
+
+def test_build_for_typedef_resolves_nested_instance_in_moduletype() -> None:
+    """build_for_typedef calls the expansion resolver for nested instances.
+
+    When both scope_at_logical and _find_child_scope fail for a nested instance,
+    build_for_typedef falls through to _resolve_scope_in_moduletype_expansion.
+    Covers lines 1495-1502 including both outcomes of the resolved check.
+    """
+    inner_type = ModuleTypeDef(
+        name="InnerType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    inner_instance = ModuleTypeInstance(
+        header=_hdr("Inner"),
+        moduletype_name="InnerType",
+        parametermappings=[],
+    )
+    frame = FrameModule(header=_hdr("F"), moduledef=None, submodules=[inner_instance])
+    outer_type = ModuleTypeDef(
+        name="OuterType",
+        moduleparameters=[],
+        localvariables=[],
+        submodules=[frame],
+        moduledef=None,
+        modulecode=None,
+        origin_file="Root.s",
+    )
+    outer_instance = ModuleTypeInstance(
+        header=_hdr("Outer"),
+        moduletype_name="OuterType",
+        parametermappings=[],
+    )
+    base_picture = BasePicture(
+        header=_hdr("Root"),
+        datatype_defs=[],
+        moduletype_defs=[inner_type, outer_type],
+        localvariables=[],
+        submodules=[outer_instance],
+        modulecode=None,
+        moduledef=None,
+        origin_file="Root.s",
+    )
+    builder, _issues = _builder(base_picture)
+    root_context = builder.build_for_basepicture()
+    outer_typedef_context = builder.build_for_typedef(
+        outer_type,
+        outer_instance,
+        root_context,
+        module_path=["Root", "Outer"],
+        display_module_path=["Root<BP>", "Outer<MT:OuterType>"],
+    )
+    frame_context = outer_typedef_context.with_path(
+        ["Root", "Outer", "F"],
+        ["Root<BP>", "Outer<MT:OuterType>", "F<FM>"],
+    )
+
+    # Success path: resolved is not None (lines 1501-1502).
+    inner_typedef_context = builder.build_for_typedef(
+        inner_type,
+        inner_instance,
+        frame_context,
+        module_path=["Root", "Outer", "F", "Inner"],
+        display_module_path=["Root<BP>", "Outer<MT:OuterType>", "F<FM>", "Inner<MT:InnerType>"],
+    )
+    assert inner_typedef_context._primary.kind.value == "module_type_instance"
+
+    # Failure path: resolved is None (line 1500 false branch), then RuntimeError.
+    with pytest.raises(RuntimeError, match="parser scope missing for module type instance 'Inner'"):
+        builder.build_for_typedef(
+            inner_type,
+            inner_instance,
+            frame_context,
+            module_path=["Root", "Outer", "F", "Nonexistent"],
+            display_module_path=["Root<BP>", "Outer<MT:OuterType>", "F<FM>", "Nonexistent<MT:InnerType>"],
+        )
