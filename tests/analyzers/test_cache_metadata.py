@@ -78,10 +78,29 @@ def test_icf_has_icf_artifact() -> None:
 
 
 def test_per_unit_analyzers_have_result_cache_version() -> None:
-    """Only variables has a result_cache_version set for the vertical slice."""
+    """Cache-enabled analyzers have result_cache_version set."""
     specs = {s.key: s for s in build_default_analyzers()}
-    assert specs["variables"].result_cache_version == "1"
-    # Other analyzers have not been migrated yet
-    for key, spec in specs.items():
-        if key != "variables":
-            assert spec.result_cache_version == "", f"{key} should not have result_cache_version yet"
+    cache_enabled = {
+        "variables",
+        "dataflow",
+        "cyclomatic-complexity",
+        "comment-code",
+        "module-layout",
+    }
+    for key in cache_enabled:
+        assert specs[key].result_cache_version == "1", f"{key} should have result_cache_version=1"
+    # Analyzers not yet migrated (deferred or not yet classified as safe)
+    deferred = {
+        "sfc",  # reads variables' published facts per design doc section 5.2
+        "same-cycle",  # reads variables' published facts via dependency_parameter_usage
+        "string-capacity",
+        "string-style",
+        "picture-display-paths",
+        "alarm-integrity",
+        "library-contracts",
+        "moduletype-usage",
+        "datatype-fields",
+        "icf",
+    }
+    for key in deferred:
+        assert specs[key].result_cache_version == "", f"{key} should not have result_cache_version yet"

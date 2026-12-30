@@ -281,6 +281,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             input_artifacts=(AnalyzerInputArtifact.GRAPHICS,),
+            result_cache_version="1",
             kinds=(
                 "module_layout.invalid_clipping",
                 "module_layout.origo_not_centered_or_corner",
@@ -537,6 +538,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             version="2026-12-26-comment-code-ast-1",
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            result_cache_version="1",
             default_severity="info",
             kinds=("comment_code",),
             category="correctness",
@@ -642,6 +644,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             version="2026-12-25-analyzer-metadata-1",
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            result_cache_version="1",
             default_severity="info",
             kinds=(
                 "module.cyclomatic_complexity",
@@ -721,6 +724,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             version="2026-12-26-dataflow-partition-1",
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
+            result_cache_version="1",
             kinds=(
                 "dataflow.dead_overwrite",
                 "dataflow.conflicting_constants",
