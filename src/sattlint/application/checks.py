@@ -30,6 +30,7 @@ from ..cache import (
     get_cache_dir_or_none,
 )
 from ..cache.decoding import as_object_mapping
+from ..config import analysis as config_analysis
 from ..config.types import ConfigDict
 from ..config.validation import target_exists
 from ..core import profiling as profiling_module
@@ -119,6 +120,19 @@ def _cache_read_only_from_config(cfg: ConfigDict) -> bool:
     section = cast(Mapping[str, object], analysis)
     value = section.get("cache_read_only")
     return value is True
+
+
+def _unit_result_cache_bounds_from_config(cfg: ConfigDict) -> tuple[int, int]:
+    """The per-unit result cache eviction bounds from the analysis config.
+
+    Reads ``analysis.unit_result_cache_max_size_bytes`` and
+    ``analysis.unit_result_cache_max_age_seconds``. Missing or invalid values
+    fall back to the defaults from ``sattlint.config.analysis``.
+    """
+    return (
+        config_analysis.unit_result_cache_max_size_bytes(cfg),
+        config_analysis.unit_result_cache_max_age_seconds(cfg),
+    )
 
 
 def _missing_configured_targets(cfg: ConfigDict) -> tuple[str, ...]:
@@ -578,7 +592,13 @@ def collect_run_checks_result(  # noqa: PLR0915 - the run keeps its phase state 
             effective_read_only = cache_read_only or _cache_read_only_from_config(cfg)
             if not effective_read_only:
                 effective_read_only = not cache_dir_is_writable(cache_dir)
-            unit_result_cache = build_unit_result_cache(cache_dir, read_only=effective_read_only)
+            max_size_bytes, max_age_seconds = _unit_result_cache_bounds_from_config(cfg)
+            unit_result_cache = build_unit_result_cache(
+                cache_dir,
+                read_only=effective_read_only,
+                max_size_bytes=max_size_bytes,
+                max_age_seconds=max_age_seconds,
+            )
     profiler = profiling_module.create_profiler()
     # A per-run-only selection has no per-target analyzer, so loading the
     # project would pay the full parse cost for nothing.

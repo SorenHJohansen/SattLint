@@ -772,7 +772,7 @@
   "src/sattlint/config/analysis.py": {
     "any": 0,
     "cast": 0,
-    "object": 39,
+    "object": 41,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2306,6 +2306,13 @@
     "any": 0,
     "cast": 0,
     "object": 1,
+    "pyright": 1,
+    "type_ignore": 0
+  },
+  "tests/cache/test_unit_result_eviction.py": {
+    "any": 0,
+    "cast": 0,
+    "object": 11,
     "pyright": 1,
     "type_ignore": 0
   },

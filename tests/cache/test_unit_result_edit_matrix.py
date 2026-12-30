@@ -8,13 +8,14 @@ same directory is equivalent to a process restart: no in-memory state carries
 over. Findings loaded from cache must be byte-identical to the findings
 originally saved, which is the same guarantee a ``--no-cache`` run provides.
 
-Cases that require infrastructure not yet implemented in the vertical slice
-(multi-unit producer iteration within one target, size-bound LRU eviction)
-are marked ``skip`` with the reason.
+All thirty cases are implemented. Eviction cases (case 29) construct the
+cache with explicit eviction bounds to exercise the size-bound LRU path.
 """
 
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 from typing import ClassVar
 
@@ -1502,15 +1503,126 @@ class TestCase20TargetSetChange:
 class TestCase29EvictionExceedSizeBound:
     """Case 29: Eviction: exceed size bound. LRU entries pruned.
 
-    Skip: size-bound LRU eviction is not yet implemented in UnitResultCache.
-    The design (section 8.1) specifies a configurable maximum size with LRU
-    pruning by written_at_ns, but the vertical slice implementation has no
-    eviction code path.
+    The cache is constructed with a tiny max_size_bytes. After saving enough
+    entries to exceed the bound, the least-recently-written entries are
+    pruned. A subsequent fresh process recomputes the pruned units (cache
+    miss) while the surviving entries still hit. Findings remain identical.
     """
 
-    @pytest.mark.skip(reason="Size-bound LRU eviction not yet implemented in UnitResultCache")
     def test_lru_eviction_on_size_bound(self, tmp_path: Path) -> None:
-        raise NotImplementedError
+        cache_dir = tmp_path / "cache"
+        spec = _make_spec()
+
+        # Compute entry sizes first so we can set a bound that fits some
+        # entries but not all. Each entry is a signed pickle envelope.
+        probe_cache = UnitResultCache(cache_dir)
+        probe_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest="digest-probe")
+        probe_cache.save(
+            spec,
+            unit_key="Probe",
+            unit_snapshot_digest="digest-probe",
+            entry_digest=probe_entry,
+            findings=[_make_finding("probe issue")],
+        )
+        probe_path = _entry_path(probe_cache, spec, "digest-probe", probe_entry)
+        entry_size = probe_path.stat().st_size
+        probe_cache.clear_analyzer(spec.key)
+
+        # Bound fits exactly two entries; the third save evicts the oldest.
+        max_size = entry_size * 2
+
+        units = {
+            "Main": ("digest-main-v1", [_make_finding("main issue")]),
+            "Module1": ("digest-mod1-v1", [_make_finding("mod1 issue")]),
+            "Module2": ("digest-mod2-v1", [_make_finding("mod2 issue")]),
+        }
+
+        # Save all three entries first with a large bound, then set explicit
+        # mtimes so the LRU order is deterministic (oldest = Main).
+        setup_cache = UnitResultCache(cache_dir)
+        saved_entries: dict[str, str] = {}
+        for unit_key, (digest, findings) in units.items():
+            entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=digest)
+            assert setup_cache.save(
+                spec,
+                unit_key=unit_key,
+                unit_snapshot_digest=digest,
+                entry_digest=entry,
+                findings=findings,
+            )
+            saved_entries[unit_key] = entry
+
+        # Set strictly increasing mtimes: Main oldest, Module2 newest
+        base_ns = time.time_ns()
+        for i, unit_key in enumerate(("Main", "Module1", "Module2")):
+            digest = units[unit_key][0]
+            path = _entry_path(setup_cache, spec, digest, saved_entries[unit_key])
+            mtime_ns = base_ns + i * 1_000_000_000  # 1 second apart
+            os.utime(path, ns=(mtime_ns, mtime_ns))
+
+        # Now open with the tight bound and save one more entry to trigger
+        # eviction. The oldest entry (Main) is pruned.
+        evicting_cache = UnitResultCache(cache_dir, max_size_bytes=max_size)
+        trigger_digest = "digest-trigger"
+        trigger_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=trigger_digest)
+        assert evicting_cache.save(
+            spec,
+            unit_key="Trigger",
+            unit_snapshot_digest=trigger_digest,
+            entry_digest=trigger_entry,
+            findings=[_make_finding("trigger issue")],
+        )
+
+        assert evicting_cache.evicted_records >= 1
+
+        # Fresh process: the oldest entry (Main) was evicted and misses;
+        # the newer entries still hit with identical findings.
+        warm_cache = UnitResultCache(cache_dir, max_size_bytes=max_size)
+
+        main_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest="digest-main-v1")
+        assert (
+            warm_cache.load(
+                spec,
+                unit_key="Main",
+                unit_snapshot_digest="digest-main-v1",
+                entry_digest=main_entry,
+            )
+            is None
+        )
+
+        # Module2 (newest of the original three) survives
+        mod2_digest, mod2_findings = units["Module2"]
+        mod2_entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=mod2_digest)
+        loaded = warm_cache.load(
+            spec,
+            unit_key="Module2",
+            unit_snapshot_digest=mod2_digest,
+            entry_digest=mod2_entry,
+        )
+        assert loaded is not None, "Expected hit for surviving Module2"
+        _assert_findings_identical(mod2_findings, [cf.to_finding() for cf in loaded.findings])
+
+        # Recompute the evicted unit: the producer runs and the entry is
+        # saved again.
+        recomputed = [_make_finding("main issue")]
+        warm_cache.save(
+            spec,
+            unit_key="Main",
+            unit_snapshot_digest="digest-main-v1",
+            entry_digest=main_entry,
+            findings=recomputed,
+        )
+
+        # Final fresh process: Main now hits (it was just re-saved).
+        final_cache = UnitResultCache(cache_dir, max_size_bytes=max_size)
+        loaded = final_cache.load(
+            spec,
+            unit_key="Main",
+            unit_snapshot_digest="digest-main-v1",
+            entry_digest=main_entry,
+        )
+        assert loaded is not None
+        _assert_findings_identical(recomputed, [cf.to_finding() for cf in loaded.findings])
 
 
 class TestCase30ProducerGroupPartialHit:

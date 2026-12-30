@@ -10,6 +10,19 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Added
 
+- The per-unit result cache now implements all four eviction strategies from
+  the Phase 4 design (section 8.1). Orphan pruning removes generation
+  directories whose parser, foundation, or schema version no longer matches
+  the current build, by directory name only, on cache open. Age bound pruning
+  removes entries older than `analysis.unit_result_cache_max_age_seconds`
+  (default 30 days) on cache open. Size bound eviction enforces
+  `analysis.unit_result_cache_max_size_bytes` (default 256 MB) after each
+  save, removing least-recently-written entries first. Removed-unit pruning
+  via `prune_removed_units` deletes entries whose unit no longer exists in the
+  current project during the save phase. All eviction paths are no-ops in
+  read-only mode and treat OSError as a skip, never an error. An
+  `evicted_records` counter on `UnitResultCache` reports how many entries
+  eviction removed since the cache was opened.
 - Analyzer metadata now carries input scope, output granularity, and input
   artifact declarations. Each built-in analyzer declares how much of the
   project it reads (`unit`, `closure`, `target-graph`, `project`), whether its

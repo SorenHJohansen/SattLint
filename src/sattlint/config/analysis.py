@@ -59,6 +59,13 @@ BYTE_LIMIT_CEILINGS: dict[str, int] = {
     "icf_file_limit_ceiling": DEFAULT_ICF_FILE_LIMIT_CEILING,
 }
 
+#: Default maximum size of the per-unit result cache directory, in bytes.
+#: When exceeded, least-recently-used entries are pruned until under the bound.
+DEFAULT_UNIT_RESULT_CACHE_MAX_SIZE_BYTES = 256 * 1024 * 1024
+#: Default maximum age of a per-unit result cache entry, in seconds (30 days).
+#: Entries older than this are pruned on cache open.
+DEFAULT_UNIT_RESULT_CACHE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+
 #: The drawing grid a module uses when it writes no ``Grid`` clause.
 DEFAULT_MODULE_GRID = 0.02
 #: Distance below which a value counts as sitting exactly on the grid.
@@ -329,6 +336,22 @@ def limit_override_notices(config: Mapping[str, object] | None) -> tuple[str, ..
     return tuple(notices)
 
 
+def unit_result_cache_max_size_bytes(config: Mapping[str, object] | None) -> int:
+    """Maximum size of the per-unit result cache directory, in bytes."""
+    return _positive_int(
+        _analysis_section(config).get("unit_result_cache_max_size_bytes"),
+        DEFAULT_UNIT_RESULT_CACHE_MAX_SIZE_BYTES,
+    )
+
+
+def unit_result_cache_max_age_seconds(config: Mapping[str, object] | None) -> int:
+    """Maximum age of a per-unit result cache entry, in seconds."""
+    return _positive_int(
+        _analysis_section(config).get("unit_result_cache_max_age_seconds"),
+        DEFAULT_UNIT_RESULT_CACHE_MAX_AGE_SECONDS,
+    )
+
+
 def all_plugin_settings(config: Mapping[str, object] | None) -> dict[str, dict[str, object]]:
     """Return every configured plugin settings namespace, validated to tables."""
     raw_table = _analysis_section(config).get("plugin_settings")
@@ -366,6 +389,8 @@ def effective_analysis_settings(config: Mapping[str, object] | None) -> dict[str
         "icf_file_limit": icf_file_limit(config),
         **byte_limit_ceilings(config),
         "plugin_settings": all_plugin_settings(config),
+        "unit_result_cache_max_size_bytes": unit_result_cache_max_size_bytes(config),
+        "unit_result_cache_max_age_seconds": unit_result_cache_max_age_seconds(config),
     }
 
 
@@ -389,6 +414,8 @@ __all__ = [
     "DEFAULT_PROJECT_BYTE_LIMIT_CEILING",
     "DEFAULT_SOURCE_BYTE_LIMIT",
     "DEFAULT_SOURCE_BYTE_LIMIT_CEILING",
+    "DEFAULT_UNIT_RESULT_CACHE_MAX_AGE_SECONDS",
+    "DEFAULT_UNIT_RESULT_CACHE_MAX_SIZE_BYTES",
     "DEFAULT_UNSAFE_DEFAULT_TOKENS",
     "all_plugin_settings",
     "byte_limit_ceilings",
@@ -418,5 +445,7 @@ __all__ = [
     "source_byte_limit",
     "source_byte_limit_ceiling",
     "source_byte_limit_requested",
+    "unit_result_cache_max_age_seconds",
+    "unit_result_cache_max_size_bytes",
     "unsafe_default_tokens",
 ]

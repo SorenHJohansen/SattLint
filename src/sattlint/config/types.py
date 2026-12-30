@@ -69,6 +69,8 @@ class AnalysisConfig(TypedDict):
     icf_file_limit_ceiling: int
     plugin_settings: dict[str, object]
     cache_read_only: bool
+    unit_result_cache_max_size_bytes: int
+    unit_result_cache_max_age_seconds: int
 
 
 class AnalysisConfigOverride(TypedDict, total=False):
@@ -93,6 +95,8 @@ class AnalysisConfigOverride(TypedDict, total=False):
     icf_file_limit_ceiling: int
     plugin_settings: dict[str, object]
     cache_read_only: bool
+    unit_result_cache_max_size_bytes: int
+    unit_result_cache_max_age_seconds: int
 
 
 class ConfigDict(TypedDict):
