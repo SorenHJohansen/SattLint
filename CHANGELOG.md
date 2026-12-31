@@ -101,6 +101,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ### Changed
 
+- Bumped `sattline-parser` pin from 2026.12.4 to 2026.12.6. Picks up qualified
+  declaration identity fixes, cache schema version bumps (unit record v3,
+  snapshot key v3, fragment cache v2), and the flaky warm-load freeze test fix.
+
 - The per-unit result cache key now uses datecode-based digests from the
   parser (`SnapshotAdapter.unit_datecode_digest` and
   `SnapshotAdapter.boundary_datecode_digest`) instead of fingerprint-based
