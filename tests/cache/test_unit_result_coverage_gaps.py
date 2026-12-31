@@ -17,7 +17,7 @@ from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader
@@ -98,8 +98,8 @@ class ReportDouble:
 def _trusted_datecode_run(*, unit_result_cache: object = None) -> tuple[MagicMock, MagicMock]:
     """A duck-typed AnalyzerRun whose unit and boundary datecodes are trusted.
 
-    Returns the run double and the SnapshotAdapter double that
-    ``_unit_cache_coordinates`` must be patched with.
+    Returns the run double and the snapshot adapter double injected through
+    ``run.snapshot_adapter``, the seam the target execution uses in production.
     """
     project = MagicMock()
     project.source_snapshots = {}
@@ -123,12 +123,13 @@ def _trusted_datecode_run(*, unit_result_cache: object = None) -> tuple[MagicMoc
     run.target_name = "TargetA"
     run.report_detail = "full"
     run.unit_result_cache = unit_result_cache
+    run.snapshot_adapter = adapter
     return run, adapter
 
 
 def _coordinates(run: MagicMock, adapter: MagicMock, spec: AnalyzerSpec) -> tuple[str, str, str] | None:
-    with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-        return analyzer_workers._unit_cache_coordinates(cast(analyzer_workers.AnalyzerRun, run), spec)
+    run.snapshot_adapter = adapter
+    return analyzer_workers._unit_cache_coordinates(cast(analyzer_workers.AnalyzerRun, run), spec)
 
 
 # --- analyzer_workers: companion digest fail-closed paths -------------------
@@ -268,11 +269,10 @@ class TestAnalyzeJobUnitResultCache:
         )
         cache = MagicMock()
         cache.load.return_value = record
-        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run, _adapter = _trusted_datecode_run(unit_result_cache=cache)
         run.specs = {spec.key: spec}
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), spec.key)
+        job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), spec.key)
 
         assert job.key == spec.key
         assert job.result.status == "completed"
@@ -291,7 +291,7 @@ class TestAnalyzeJobUnitResultCache:
         spec = _make_spec()
         cache = MagicMock()
         cache.load.return_value = None
-        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run, _adapter = _trusted_datecode_run(unit_result_cache=cache)
         run.specs = {spec.key: spec}
 
         report = ReportDouble(summary="fresh summary", issues=[Issue(kind="unused", message="fresh issue")])
@@ -308,8 +308,7 @@ class TestAnalyzeJobUnitResultCache:
         monkeypatch.setattr(analyzer_workers.report_cache_module, "run_with_analysis_report_cache", fake_report_cache)
         monkeypatch.setattr(analyzer_workers.analysis_dispatch_module, "run_registry_analyzer", fake_dispatch)
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), spec.key)
+        job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), spec.key)
 
         assert job.result.status == "completed"
         assert job.result.report_kind == "ReportDouble"
@@ -344,7 +343,7 @@ class TestAnalyzeJobUnitResultCache:
             record_schema_version=UNIT_RESULT_MODEL_VERSION,
             written_at_ns=0,
         )
-        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run, _adapter = _trusted_datecode_run(unit_result_cache=cache)
         run.specs = {"variables": variables_spec, "datatype-fields": datatype_fields_spec}
 
         report = ReportDouble(summary="fresh summary", issues=[Issue(kind="unused", message="fresh issue")])
@@ -361,8 +360,7 @@ class TestAnalyzeJobUnitResultCache:
         monkeypatch.setattr(analyzer_workers.report_cache_module, "run_with_analysis_report_cache", fake_report_cache)
         monkeypatch.setattr(analyzer_workers.analysis_dispatch_module, "run_registry_analyzer", fake_dispatch)
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), "variables")
+        job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), "variables")
 
         # The analyzer ran normally instead of taking the cache early return.
         assert job.result.report_kind == "ReportDouble"
@@ -388,11 +386,10 @@ class TestAnalyzeJobUnitResultCache:
         )
         cache = MagicMock()
         cache.load.return_value = record
-        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run, _adapter = _trusted_datecode_run(unit_result_cache=cache)
         run.specs = {spec.key: spec}
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), spec.key)
+        job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), spec.key)
 
         assert job.result.report_kind == "UnitResultCache"
         assert job.result.issue_count == 1
@@ -421,7 +418,7 @@ class TestAnalyzeJobUnitResultCache:
             record_schema_version=UNIT_RESULT_MODEL_VERSION,
             written_at_ns=0,
         )
-        run, adapter = _trusted_datecode_run(unit_result_cache=cache)
+        run, _adapter = _trusted_datecode_run(unit_result_cache=cache)
         run.specs = {"variables": variables_spec, "same-cycle": same_cycle_spec}
 
         report = ReportDouble(summary="fresh summary", issues=[Issue(kind="unused", message="fresh issue")])
@@ -438,8 +435,7 @@ class TestAnalyzeJobUnitResultCache:
         monkeypatch.setattr(analyzer_workers.report_cache_module, "run_with_analysis_report_cache", fake_report_cache)
         monkeypatch.setattr(analyzer_workers.analysis_dispatch_module, "run_registry_analyzer", fake_dispatch)
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), "variables")
+        job = analyzer_workers.analyze_job(cast(analyzer_workers.AnalyzerRun, run), "variables")
 
         assert job.result.report_kind == "ReportDouble"
         cache.load.assert_not_called()

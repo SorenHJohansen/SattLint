@@ -40,12 +40,13 @@ from ..core import profiling as profiling_module
 from ..core.debug import debug_enabled
 from ..core.timings import PhaseTiming
 from ..models.project_graph import ProjectGraph
-from ..parser_api import SattLineProgram, SattLineProject, SnapshotAdapter
+from ..parser_api import SattLineProgram, SattLineProject
 from ..project import cache as report_cache_module
 from ..project.support import configured_icf_files
 from ..reporting.target_report import normalize_report_target_name
 from .checks_results import ChecksAnalyzerResult, ReportDetail
 from .findings import extract_report_findings
+from .snapshot_adapter import MemoizedSnapshotAdapter
 
 __all__ = [
     "SEQUENTIAL_GROUPS",
@@ -130,6 +131,11 @@ class AnalyzerRun:
     #: Per-unit result cache for analyzers that declare per-unit granularity.
     #: ``None`` when ``--no-cache`` is active or the cache is unusable.
     unit_result_cache: UnitResultCache | None = None
+    #: Memoizing snapshot adapter shared by every analyzer in this run, so the
+    #: datecode digests compute once per unit per run instead of once per
+    #: analyzer. Injected by the target execution whenever the per-unit result
+    #: cache is active; ``None`` for runs that never compute cache coordinates.
+    snapshot_adapter: MemoizedSnapshotAdapter | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,12 +259,11 @@ def _unit_cache_coordinates(
 
     Returns ``None`` when per-unit caching does not apply: the feature is not
     enabled (``SATTLINT_UNIT_RESULT_CACHE``), the analyzer has not been
-    migrated (empty ``result_cache_version``), the analyzer declared a
-    positive ``min_cache_runtime_ms`` (its typical runtime is below the
-    cache-overhead threshold), does not declare per-unit granularity, its
-    scope is PROJECT, or any datecode-carrying declaration in the unit or
-    its dependency boundary is untrusted (fail closed: never serve a stale
-    result).
+    migrated (empty ``result_cache_version``), the analyzer declared itself
+    not cacheable (``cacheable`` is False), does not declare per-unit
+    granularity, its scope is PROJECT, or any datecode-carrying declaration in
+    the unit or its dependency boundary is untrusted (fail closed: never serve
+    a stale result).
 
     The cache identity uses datecode-based digests from the parser:
     ``unit_datecode_digest`` hashes the trusted effective datecodes of all
@@ -278,6 +283,10 @@ def _unit_cache_coordinates(
     are computed only when the analyzer declares the corresponding artifact in
     ``input_artifacts``. This is the scope-aware invalidation: an edit to an
     artifact the analyzer does not read does not change its cache key.
+
+    The datecode digests come from the run's shared memoizing snapshot
+    adapter, so they compute once per unit per run no matter how many
+    cache-enabled analyzers ask for them.
     """
 
     # The per-unit result cache is opt-in for the vertical slice. Set
@@ -289,11 +298,9 @@ def _unit_cache_coordinates(
     result_cache_version = getattr(spec, "result_cache_version", "")
     if not result_cache_version:
         return None
-    # Time-threshold gating: skip the cache for analyzers whose typical runtime
-    # is below their declared minimum, because cache key computation overhead
-    # would exceed the analyzer runtime.
-    min_cache_runtime_ms = getattr(spec, "min_cache_runtime_ms", 0.0)
-    if min_cache_runtime_ms > 0:
+    # An analyzer that declares itself not cacheable always runs: its findings
+    # are never stored in or served from the per-unit result cache.
+    if not getattr(spec, "cacheable", True):
         return None
     output_granularity = getattr(spec, "output_granularity", AnalyzerOutputGranularity.PER_TARGET)
     input_scope = getattr(spec, "input_scope", AnalyzerInputScope.PROJECT)
@@ -302,10 +309,15 @@ def _unit_cache_coordinates(
     if input_scope == AnalyzerInputScope.PROJECT:
         return None
 
+    adapter = run.snapshot_adapter
+    if adapter is None:
+        raise RuntimeError(
+            "no shared snapshot adapter was injected for this target run, so cache coordinates cannot be computed"
+        )
+
     project = run.graph.project
 
     try:
-        adapter = SnapshotAdapter(project)
         unit_name = run.graph.program_name_for(run.context.base_picture)
         unit_digest = adapter.unit_datecode_digest(unit_name)
     except (KeyError, ValueError, TypeError, AttributeError, OSError):
