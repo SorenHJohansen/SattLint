@@ -1777,6 +1777,13 @@
     "pyright": 1,
     "type_ignore": 0
   },
+  "tests/app/_snapshot_compare.py": {
+    "any": 2,
+    "cast": 0,
+    "object": 0,
+    "pyright": 1,
+    "type_ignore": 0
+  },
   "tests/app/test_analysis_checks.py": {
     "any": 0,
     "cast": 2,

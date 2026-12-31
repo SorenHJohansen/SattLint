@@ -15,6 +15,8 @@ from sattlint.cache import manager as cache_manager_module
 from sattlint.config import paths as config_paths_module
 from tests.helpers.marker_policy import POLICY_MARKERS, markers_for
 
+pytest_plugins = ["tests.app._snapshot_compare"]
+
 # Ensure `src/` is on sys.path so `import sattlint` works in dev/test runs.
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
