@@ -828,16 +828,15 @@ def test_alarm_integrity_formats_tag_priority_and_condition_labels() -> None:
     assert analyzer._literal_signature(None) == "literal:None"
 
 
-def test_alarm_integrity_treats_unresolvable_moduletypes_as_not_an_alarm(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    analyzer = _root_alarm_analyzer()
-    instance = _mapped_detector_instance()
-
+def test_alarm_integrity_treats_unresolvable_moduletypes_as_not_an_alarm() -> None:
     def _missing_moduletype(*_args: object, **_kwargs: object) -> ModuleTypeDef:
         raise ValueError("missing")
 
-    monkeypatch.setattr(alarm_integrity_module, "resolve_moduletype_def_strict", _missing_moduletype)
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(
+        BasePicture(header=_hdr("Root"), origin_file="Root.s"),
+        resolve_moduletype_fn=_missing_moduletype,
+    )
+    instance = _mapped_detector_instance()
     assert analyzer._resolve_moduletype(instance, None) is None
 
 

@@ -71,6 +71,13 @@ def test_module_layout_has_graphics_artifact() -> None:
     assert AnalyzerInputArtifact.GRAPHICS in specs["module-layout"].input_artifacts
 
 
+def test_picture_display_paths_has_graphics_artifact() -> None:
+    """picture-display-paths reads graphics attachments, so it must declare GRAPHICS."""
+    specs = {s.key: s for s in build_default_analyzers()}
+    assert AnalyzerInputArtifact.GRAPHICS in specs["picture-display-paths"].input_artifacts
+    assert AnalyzerInputArtifact.SIDECAR in specs["picture-display-paths"].input_artifacts
+
+
 def test_icf_has_icf_artifact() -> None:
     specs = {s.key: s for s in build_default_analyzers()}
     assert AnalyzerInputArtifact.ICF in specs["icf"].input_artifacts
@@ -106,25 +113,10 @@ def test_per_unit_analyzers_have_result_cache_version() -> None:
         assert specs[key].result_cache_version == "", f"{key} should not have result_cache_version yet"
 
 
-def test_fast_analyzers_bypass_cache_via_min_cache_runtime_ms() -> None:
-    """Fast analyzers declare min_cache_runtime_ms > 0 to bypass the per-unit cache.
-
-    Cache key computation overhead (~50ms per analyzer per unit) exceeds the
-    runtime of fast analyzers, making the cache a net slowdown. These analyzers
-    declare a positive threshold to opt out.
-    """
+def test_fast_analyzers_opt_out_of_the_per_unit_cache() -> None:
+    """Fast analyzers declare cacheable=False; slower analyzers keep the default True."""
     specs = {s.key: s for s in build_default_analyzers()}
-
-    # Fast analyzers: cache overhead exceeds runtime, bypass cache
-    fast_analyzers = {
-        "cyclomatic-complexity": 500.0,  # typical ~30ms
-        "module-layout": 500.0,  # typical ~70ms
-        "comment-code": 500.0,  # typical ~150ms
-    }
-    for key, expected_ms in fast_analyzers.items():
-        assert specs[key].min_cache_runtime_ms == expected_ms, f"{key} should have min_cache_runtime_ms={expected_ms}"
-
-    # Slow analyzers: cache provides net benefit, keep default (0.0 = always cache)
-    slow_analyzers = ("variables", "dataflow")
-    for key in slow_analyzers:
-        assert specs[key].min_cache_runtime_ms == 0.0, f"{key} should have min_cache_runtime_ms=0.0 (cache enabled)"
+    for key in ("cyclomatic-complexity", "module-layout", "comment-code"):
+        assert specs[key].cacheable is False, f"{key} should opt out of the per-unit cache"
+    for key in ("variables", "dataflow"):
+        assert specs[key].cacheable is True, f"{key} should use the per-unit cache when eligible"

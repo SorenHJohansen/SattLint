@@ -1,0 +1,18 @@
+# Default ownership for the entire repository.
+* @SorenHJohansen
+
+# CI/CD pipelines and build infrastructure.
+/.github/workflows/ @SorenHJohansen
+/.github/build-requirements.txt @SorenHJohansen
+/.github/build-requirements.in @SorenHJohansen
+
+# Dependency manifests and lockfiles.
+/pyproject.toml @SorenHJohansen
+/uv.lock @SorenHJohansen
+
+# Security policy and governance.
+/SECURITY.md @SorenHJohansen
+/.github/CODEOWNERS @SorenHJohansen
+
+# Test configuration and shared fixtures.
+/tests/conftest.py @SorenHJohansen

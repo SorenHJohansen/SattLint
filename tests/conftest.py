@@ -131,6 +131,20 @@ def _isolate_installed_plugin_entry_points(monkeypatch: pytest.MonkeyPatch) -> I
 
 
 @pytest.fixture(autouse=True)
+def _restrictive_tmp_path_permissions(tmp_path: Path) -> Iterator[None]:
+    """Enforce mode 0o700 on tmp_path (PYSEC-2026-1845 mitigation).
+
+    pytest < 9.0.3 creates per-test temporary directories with default umask
+    permissions, which can be world-readable on multi-user systems. No upgrade
+    path exists because pytest-textual-snapshot pins syrupy 4.8.0, which
+    requires pytest<9. This fixture restricts directory permissions as a
+    compensating control until a compatible pytest release is available.
+    """
+    tmp_path.chmod(0o700)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_analysis_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Keep tests away from the user's AST, report, and run-history caches.
 
