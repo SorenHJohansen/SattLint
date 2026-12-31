@@ -702,6 +702,39 @@ def test_watch_stdin_for_eof_continues_on_non_hup_events() -> None:
     assert poll_count == 2
 
 
+@_requires_poll
+def test_watch_stdin_for_eof_suppresses_runtime_error_when_app_not_running() -> None:
+    """The watcher suppresses RuntimeError from call_from_thread during shutdown.
+
+    When the app is already exiting, call_from_thread raises
+    RuntimeError("App is not running"). The contextlib.suppress guard
+    prevents this expected shutdown race from crashing the watcher thread.
+    """
+
+    class _HupPoller:
+        def register(self, fd: int, flags: int) -> None:
+            pass
+
+        def poll(self, timeout: int) -> list[tuple[int, int]]:
+            return [(0, _POLLHUP)]
+
+    with (
+        patch.object(os, "name", "posix"),
+        patch.object(sys.stdin, "fileno", return_value=0),
+        patch.object(select, "poll", return_value=_HupPoller()),
+    ):
+
+        class _App:
+            def call_from_thread(self, fn: object) -> None:
+                raise RuntimeError("App is not running")
+
+            def exit(self) -> None:
+                pass
+
+        # Should not raise: the contextlib.suppress guard catches RuntimeError
+        app_textual_module._watch_stdin_for_eof(_App())  # type: ignore[arg-type]
+
+
 def _set_pdeathsig() -> None:
     """Kill the child when the parent dies (prevents orphaned processes)."""
     if os.name == "nt":

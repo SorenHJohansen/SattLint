@@ -840,6 +840,30 @@ def test_alarm_integrity_treats_unresolvable_moduletypes_as_not_an_alarm() -> No
     assert analyzer._resolve_moduletype(instance, None) is None
 
 
+def test_alarm_integrity_resolves_moduletype_via_semantic_session_when_default_fn_used() -> None:
+    """When resolve_moduletype_def_strict is the default, _resolve_moduletype
+    falls through to self._semantic.resolve_moduletype() (the production path).
+    """
+    bp = BasePicture(
+        header=_hdr("Root"),
+        origin_file="Root.s",
+        moduletype_defs=[_event_detector_typedef(with_default_priority=True)],
+        submodules=[],
+    )
+    analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(bp)
+    instance = ModuleTypeInstance(
+        header=_hdr("AlarmA"),
+        moduletype_name="EventDetector1",
+        parametermappings=[],
+    )
+
+    # Production path: no resolve_moduletype_fn injected, so the semantic
+    # session resolves the moduletype from the base picture.
+    result = analyzer._resolve_moduletype(instance, None)
+    assert result is not None
+    assert result.name == "EventDetector1"
+
+
 def test_alarm_integrity_skips_candidates_without_a_tag_or_condition_signal() -> None:
     analyzer = alarm_integrity_module.AlarmIntegrityAnalyzer(BasePicture(header=_hdr("Root"), origin_file="Root.s"))
     env = {identifier_key("CondA"): Variable(name="CondA", datatype=ScalarDatatype.BOOLEAN, init_value=True)}

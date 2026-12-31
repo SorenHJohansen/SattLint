@@ -1983,9 +1983,9 @@
   "tests/app/test_app_textual_shell.py": {
     "any": 0,
     "cast": 0,
-    "object": 6,
+    "object": 7,
     "pyright": 1,
-    "type_ignore": 7
+    "type_ignore": 8
   },
   "tests/app/test_app_textual_snapshots.py": {
     "any": 1,
