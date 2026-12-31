@@ -371,13 +371,7 @@ jobs:
         run: uv sync --locked --extra dev
 
       - name: Audit the locked dependency set
-        # pytest-textual-snapshot pins syrupy 4.8.0, which requires pytest<9.
-        # pytest 8.4.2 is therefore the newest compatible test runner, and the
-        # advisory has no fix in that line. The affected package is dev-only.
-        # Mitigation: tests/conftest.py enforces mode 0o700 on all tmp_path
-        # directories via the _restrictive_tmp_path_permissions fixture,
-        # preventing world-readable temporary files on multi-user systems.
-        run: uv run --frozen pip-audit --ignore-vuln PYSEC-2026-1845
+        run: uv run --frozen pip-audit
 
   docs:
     name: Docs

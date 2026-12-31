@@ -9,6 +9,8 @@ import pytest
 
 from sattlint.cli import startup as app_startup
 
+pytest_plugins = ["tests.app._snapshot_compare"]
+
 
 @pytest.fixture
 def noop_screen(monkeypatch: pytest.MonkeyPatch) -> None:
