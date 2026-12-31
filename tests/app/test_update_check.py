@@ -8,9 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from sattlint.__version__ import __version__ as package_version
 from sattlint.application import update_check
 from sattlint.cli.entry import build_cli_parser, run_cli
 from sattlint.utils import update_cache
+
+NEWER_VERSION = "2099.12.31"
 
 
 def _fetcher(version: str | None, error: str | None = None):
@@ -37,15 +40,15 @@ def test_refresh_writes_cache_and_reports_advisory(tmp_path: Path, monkeypatch: 
         refresh=True,
         cache_path=cache,
         now=1000.0,
-        fetcher=_fetcher("2026.12.4"),
+        fetcher=_fetcher(NEWER_VERSION),
     )
 
     assert status is not None
     assert status.update_available is True
     assert status.advisory is not None
-    assert "2026.12.4" in status.advisory
+    assert NEWER_VERSION in status.advisory
     payload = json.loads(cache.read_text(encoding="utf-8"))
-    assert payload["latest_version"] == "2026.12.4"
+    assert payload["latest_version"] == NEWER_VERSION
 
 
 def test_fresh_cache_does_not_use_the_fetcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,7 +148,7 @@ def test_cached_notice_never_fetches(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     cache = tmp_path / "update.json"
     cache.write_text(
-        json.dumps({"checked_at": 1000.0, "latest_version": "2026.12.4", "error": None}),
+        json.dumps({"checked_at": 1000.0, "latest_version": NEWER_VERSION, "error": None}),
         encoding="utf-8",
     )
 
@@ -294,7 +297,7 @@ def _prepare_update_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     monkeypatch.delenv("NO_UPDATE_CHECK", raising=False)
     cache = tmp_path / "update.json"
     cache.write_text(
-        json.dumps({"checked_at": 1.0, "latest_version": "2026.12.4", "error": None}),
+        json.dumps({"checked_at": 1.0, "latest_version": NEWER_VERSION, "error": None}),
         encoding="utf-8",
     )
     config = tmp_path / "config.toml"
@@ -313,8 +316,8 @@ def test_version_prints_the_cached_advisory(
         build_cli_parser().parse_args(["--version"])
 
     output = capsys.readouterr().out
-    assert "sattlint 2026.12.4" in output
-    assert "Update available: 2026.12.4" in output
+    assert f"sattlint {package_version}" in output
+    assert f"Update available: {NEWER_VERSION}" in output
 
 
 def test_text_command_prints_cached_advisory_on_stderr(
@@ -324,7 +327,7 @@ def test_text_command_prints_cached_advisory_on_stderr(
 
     assert run_cli(["analyzers", "list"]) == 0
     captured = capsys.readouterr()
-    assert "Update available: 2026.12.4" in captured.err
+    assert f"Update available: {NEWER_VERSION}" in captured.err
 
 
 def test_machine_format_and_quiet_suppress_the_advisory(
@@ -401,7 +404,7 @@ def test_version_skips_the_advisory_when_updates_are_disabled(
         build_cli_parser().parse_args(["--version"])
 
     output = capsys.readouterr().out
-    assert "sattlint 2026.12.4" in output
+    assert f"sattlint {package_version}" in output
     assert "Update available" not in output
 
 
