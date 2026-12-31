@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from sattlint import config as config_module
+from sattlint import parser_api
 from sattlint.config import validation as validation_module
 from sattlint.config.validation import ConfigValidationError, ConfigValidationResult
 
@@ -154,7 +155,10 @@ def _deny_read_access(monkeypatch: pytest.MonkeyPatch, *denied: Path) -> None:
     monkeypatch.setattr(validation_module.os, "access", access)
 
 
-def test_an_unlistable_directory_is_not_searched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unlistable_directory_raises_instead_of_silently_degrading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parser load failures propagate instead of being converted to 'not found'."""
     program_dir = tmp_path / "programs"
     program_dir.mkdir()
 
@@ -163,7 +167,8 @@ def test_an_unlistable_directory_is_not_searched(tmp_path: Path, monkeypatch: py
 
     monkeypatch.setattr(Path, "iterdir", unlistable)
 
-    assert config_module.target_exists("Demo", {"program_dir": str(program_dir)}) is False
+    with pytest.raises(parser_api.ProjectLoadError, match="cannot list directory"):
+        config_module.target_exists("Demo", {"program_dir": str(program_dir)})
 
 
 def test_a_non_text_fspath_value_falls_back_to_its_text() -> None:

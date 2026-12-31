@@ -685,14 +685,13 @@ def target_exists(target: str, cfg: Mapping[str, object]) -> bool:
 
     # The parser owns mode candidates, ordered roots, language identity, and
     # exact/case-variant resolution. Its lookup resolves the target in the same
-    # pass a load uses instead of a SattLint directory scan.
+    # pass a load uses instead of a SattLint directory scan. Parser load
+    # failures (OSError, ProjectLoadError) propagate: silently converting them
+    # to "target does not exist" would mask the real error.
     mode = str(cfg.get("mode", "official")).strip().casefold()
     load_mode = parser_api.LoadMode.DRAFT if mode == "draft" else parser_api.LoadMode.OFFICIAL
-    try:
-        lookup = parser_api.ProjectLookup(dirs, load_mode)
-        return lookup.find_code(target) is not None
-    except (OSError, parser_api.ProjectLoadError):
-        return False
+    lookup = parser_api.ProjectLookup(dirs, load_mode)
+    return lookup.find_code(target) is not None
 
 
 def _selected_analyzer_keys(cfg: Mapping[str, object]) -> frozenset[str]:

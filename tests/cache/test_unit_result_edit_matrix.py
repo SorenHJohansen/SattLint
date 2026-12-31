@@ -22,6 +22,7 @@ from typing import ClassVar
 import pytest
 
 from sattlint import cache as cache_module
+from sattlint import parser_api
 from sattlint.analyzers.framework import (
     AnalysisContext,
     AnalyzerInputArtifact,
@@ -1732,3 +1733,110 @@ class _MockRun:
     @property
     def context(self) -> None:
         raise AttributeError("context should not be reached in guard-clause tests")
+
+
+# ---------------------------------------------------------------------------
+# Real digest path: exercises the parser's unit_datecode_digest end-to-end
+# ---------------------------------------------------------------------------
+
+
+_REAL_DIGEST_HEADER = (
+    '"Syntax version 2.23"\n'
+    '"Original file date: ---"\n'
+    '"Program date: ---, name: {name}"\n'
+    "BasePicture Invocation ( 0.0 , 0.0 , 0.0 , 1.0 , 1.0 ) : MODULEDEFINITION DateCode_ 1\n"
+)
+
+_REAL_DIGEST_FOOTER = "ENDDEF (*BasePicture*);\n"
+
+
+def _real_digest_source(name: str, datecode: int) -> str:
+    return (
+        _REAL_DIGEST_HEADER.format(name=name)
+        + f"TYPEDEFINITIONS\n   Rec = RECORD DateCode_ {datecode}\n      Value: integer;\n   ENDDEF (*Rec*);\n"
+        + _REAL_DIGEST_FOOTER
+    )
+
+
+def _load_real_project(root: Path, targets: tuple[str, ...] = ("Main",)) -> parser_api.SattLineProject:
+    return parser_api.SattLineProject.load(
+        [root],
+        mode=parser_api.LoadMode.DRAFT,
+        targets=targets,
+        validate=parser_api.LoadValidation.NONE,
+    )
+
+
+class TestRealUnitDatecodeDigest:
+    """Exercises the real parser unit_datecode_digest path, not a fake digest.
+
+    The edit-matrix cases above use synthetic digest strings. These tests
+    prove the production digest path works end-to-end: a real SattLine source
+    file is loaded, the parser computes the datecode-based digest, and the
+    digest changes when the datecode changes.
+    """
+
+    def test_real_digest_is_deterministic(self, tmp_path: Path) -> None:
+        root = tmp_path / "libs"
+        root.mkdir()
+        (root / "Main.s").write_text(_real_digest_source("Main", 2), encoding="utf-8")
+        project = _load_real_project(root)
+        adapter = parser_api.SnapshotAdapter(project)
+
+        first = adapter.unit_datecode_digest("Main")
+        second = adapter.unit_datecode_digest("Main")
+
+        assert first is not None
+        assert len(first) == 64  # SHA-256 hex digest
+        assert first == second
+
+    def test_real_digest_changes_with_datecode(self, tmp_path: Path) -> None:
+        root = tmp_path / "libs"
+        root.mkdir()
+        (root / "Main.s").write_text(_real_digest_source("Main", 2), encoding="utf-8")
+        project = _load_real_project(root)
+        adapter = parser_api.SnapshotAdapter(project)
+        digest_v2 = adapter.unit_datecode_digest("Main")
+        assert digest_v2 is not None
+
+        (root / "Main.s").write_text(_real_digest_source("Main", 3), encoding="utf-8")
+        project2 = _load_real_project(root)
+        adapter2 = parser_api.SnapshotAdapter(project2)
+        digest_v3 = adapter2.unit_datecode_digest("Main")
+
+        assert digest_v3 is not None
+        assert digest_v3 != digest_v2
+
+    def test_real_digest_feeds_cache_key(self, tmp_path: Path) -> None:
+        """The real digest produces a working cache key for save/load round-trip."""
+        root = tmp_path / "libs"
+        root.mkdir()
+        (root / "Main.s").write_text(_real_digest_source("Main", 2), encoding="utf-8")
+        project = _load_real_project(root)
+        adapter = parser_api.SnapshotAdapter(project)
+        real_digest = adapter.unit_datecode_digest("Main")
+        assert real_digest is not None
+
+        cache_dir = tmp_path / "cache"
+        spec = _make_spec()
+        findings = [_make_finding("main issue")]
+
+        cold_cache = UnitResultCache(cache_dir)
+        entry = compute_unit_result_cache_key(spec, unit_snapshot_digest=real_digest)
+        assert cold_cache.save(
+            spec,
+            unit_key="Main",
+            unit_snapshot_digest=real_digest,
+            entry_digest=entry,
+            findings=findings,
+        )
+
+        warm_cache = UnitResultCache(cache_dir)
+        loaded = warm_cache.load(
+            spec,
+            unit_key="Main",
+            unit_snapshot_digest=real_digest,
+            entry_digest=entry,
+        )
+        assert loaded is not None
+        _assert_findings_identical(findings, [cf.to_finding() for cf in loaded.findings])

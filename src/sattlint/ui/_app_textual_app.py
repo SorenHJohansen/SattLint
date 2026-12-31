@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import select
 import sys
@@ -659,7 +660,10 @@ def _watch_stdin_for_eof(app: SattLintTextualApp) -> None:
             return
         for _event_fd, event in events:
             if event & (select.POLLHUP | select.POLLERR):
-                app.call_from_thread(app.exit)
+                # The app may already be shutting down, in which case
+                # call_from_thread raises RuntimeError("App is not running").
+                with contextlib.suppress(RuntimeError):
+                    app.call_from_thread(app.exit)
                 return
 
 
