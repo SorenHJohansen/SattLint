@@ -1,9 +1,9 @@
 """The coverage exclusion register must match the pragma sites in the source.
 
-`COVERAGE_PLAN.md` is the reviewed record for every source line the coverage
-gate does not measure. This test keeps the record honest: each ``pragma: no
-cover`` and ``pragma: no branch`` site needs a register row with a reason, and
-each registered location must still describe a pragma site.
+`docs/coverage-exclusions.md` is the reviewed record for every source line the
+coverage gate does not measure. This test keeps the record honest: each
+``pragma: no cover`` and ``pragma: no branch`` site needs a register row with a
+reason, and each registered location must still describe a pragma site.
 
 A location may be written as one or more line numbers, or as a backticked
 fragment of the pragma line when a line number is not stable. Line numbers are
@@ -20,9 +20,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOT = ROOT / "src" / "sattlint"
-PLAN_PATH = ROOT / "COVERAGE_PLAN.md"
+REGISTER_PATH = ROOT / "docs" / "coverage-exclusions.md"
 
-REGISTER_HEADING = "## 7. Exclusion register"
+REGISTER_HEADING = "## Exclusion register"
 NEXT_SECTION_HEADING = "\n## "
 PRAGMA_PATTERN = re.compile(r"#\s*pragma:\s*no\s+(?:cover|branch)\b")
 ROW_PATTERN = re.compile(
@@ -35,7 +35,7 @@ TOKEN_PATTERN = re.compile(r"`([^`]+)`")
 
 @dataclass(frozen=True, slots=True)
 class RegisterEntry:
-    """One reviewed exclusion row from the plan."""
+    """One reviewed exclusion row from the register."""
 
     file: str
     location: str
@@ -63,7 +63,7 @@ class PragmaSite:
 
 
 def _read_register() -> tuple[RegisterEntry, ...]:
-    text = PLAN_PATH.read_text(encoding="utf-8")
+    text = REGISTER_PATH.read_text(encoding="utf-8")
     start = text.index(REGISTER_HEADING)
     next_section = text.find(NEXT_SECTION_HEADING, start + len(REGISTER_HEADING))
     section = text[start:] if next_section == -1 else text[start:next_section]

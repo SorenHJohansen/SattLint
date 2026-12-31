@@ -39,6 +39,7 @@ same pull request.
 | [Development](development.md) | Set up the environment, follow the code rules, and add an analyzer. |
 | [Testing](testing.md) | Find the right test, fixture, and validation command for a change. |
 | [CI and release](ci-and-release.md) | Understand the workflows, gates, packaging, and release process. |
+| [Coverage exclusions](coverage-exclusions.md) | Review the approved source pragma exclusions from the coverage gate. |
 | [Documentation maintenance](documentation.md) | Add or update documentation and keep the docs checks green. |
 | [Troubleshooting](troubleshooting.md) | Diagnose installation, configuration, loading, cache, UI, and review problems. |
 | [Glossary](glossary.md) | Resolve a SattLine or SattLint term quickly. |
@@ -68,9 +69,8 @@ The documentation set is part of the product, not an afterthought.
 - **Markdown style is checked by markdownlint.** Use dash bullets, ordered list
   prefixes, fenced code blocks with a language, and a blank line around
   headings, lists, and fences.
-- **Historical records stay historical.** A plan that intentionally names
-  removed paths lives under `docs/history/` and is listed in the historical
-  section below, but it is not a live description of the current product.
+- **Planning records are not product documentation.** Plans and historical
+  migration records live outside this repository.
 
 Run the checks locally before pushing:
 
@@ -81,11 +81,3 @@ python -m pre_commit run --all-files
 
 CI runs the same link and index checks in the `Docs` job, and markdownlint
 runs against every Markdown file listed in `.markdownlint-cli2.jsonc`.
-
-## Historical records
-
-These documents record past parser-upgrade planning. They are kept for context
-and may reference paths or designs that no longer exist.
-
-- [Parser upgrade plan](history/parser-upgrade-plan.md)
-- [Parser upgrade plan for the 2026.11.5 release](history/parser-upgrade-plan-2026.11.5.md)

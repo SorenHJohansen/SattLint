@@ -19,7 +19,6 @@ Usage::
 
 from __future__ import annotations
 
-import fnmatch
 import re
 import sys
 from pathlib import Path
@@ -46,10 +45,6 @@ SKIP_DIRS = frozenset(
     }
 )
 EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "tel:", "ftp:", "git@", "//")
-# The upgrade plans are historical records that intentionally name paths that
-# were later removed or renamed, so their links are not part of the live docs
-# set. New versioned plans are matched by pattern rather than by exact name.
-IGNORED_PATTERNS = ("docs/parser-upgrade-plan*.md",)
 # Allow one level of balanced parentheses inside a link target, which is how
 # paths such as ``docs/api_(old).md`` appear in Markdown.
 LINK_RE = re.compile(r"\[[^\]]*\]\(((?:[^()\\]|\\.|\([^()]*\))*)\)")
@@ -127,19 +122,12 @@ def heading_anchors(text: str) -> set[str]:
     return anchors
 
 
-def _is_ignored(relative: Path) -> bool:
-    posix = relative.as_posix()
-    return any(fnmatch.fnmatchcase(posix, pattern) for pattern in IGNORED_PATTERNS)
-
-
 def markdown_files(root: Path = ROOT) -> list[Path]:
     """Every Markdown file the gate owns, excluding generated root trees."""
     files: list[Path] = []
     for path in root.rglob("*.md"):
         relative = path.relative_to(root)
         if relative.parts and relative.parts[0] in SKIP_DIRS:
-            continue
-        if _is_ignored(relative):
             continue
         files.append(path)
     return sorted(files)

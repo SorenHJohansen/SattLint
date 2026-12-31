@@ -101,7 +101,7 @@ PYTHONPATH=src .venv/bin/python scripts/typing_budget.py --update
 
 | Before... | Do... |
 |-----------|-------|
-| Implementing a feature | Read relevant plan in `plans/` |
+| Implementing a feature | Read relevant docs in `docs/` |
 | Running benchmarks | Run `scripts/verify-env.sh` |
 | Pushing | Verify `git status` is clean |
 | Creating a PR | Ensure it targets `main` |
