@@ -48,12 +48,10 @@ class AnalyzerSpecTemplate:
     input_artifacts: tuple[AnalyzerInputArtifact, ...] = ()
     #: Per-unit result cache version marker, separate from ``version``.
     result_cache_version: str = ""
-    #: Minimum analyzer runtime in milliseconds below which the per-unit result
-    #: cache is bypassed. When 0.0 (default), the cache is always used for
-    #: eligible analyzers. When positive, the analyzer declares that its
-    #: typical runtime is below this threshold and cache key computation
-    #: overhead would exceed the analyzer runtime, so the cache is skipped.
-    min_cache_runtime_ms: float = 0.0
+    #: Whether the per-unit result cache stores and serves this analyzer's
+    #: findings. When False, the analyzer always runs and its findings are
+    #: never cached.
+    cacheable: bool = True
 
 
 def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
@@ -288,7 +286,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             input_artifacts=(AnalyzerInputArtifact.GRAPHICS,),
             result_cache_version="1",
-            min_cache_runtime_ms=500.0,
+            cacheable=False,
             kinds=(
                 "module_layout.invalid_clipping",
                 "module_layout.origo_not_centered_or_corner",
@@ -320,7 +318,10 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             version="2026-12-25-analyzer-metadata-1",
             input_scope=AnalyzerInputScope.CLOSURE,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
-            input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
+            input_artifacts=(
+                AnalyzerInputArtifact.SIDECAR,
+                AnalyzerInputArtifact.GRAPHICS,
+            ),
             kinds=(
                 "picture_display_paths.unresolved",
                 "picture_display_paths.above_base",
@@ -546,7 +547,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             result_cache_version="1",
-            min_cache_runtime_ms=500.0,
+            cacheable=False,
             default_severity="info",
             kinds=("comment_code",),
             category="correctness",
@@ -581,7 +582,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.alarm_integrity",
             entrypoint="run",
-            version="2026-12-26-contract-scope-batch-1",
+            version="2026-12-31-alarm-resolver-di-1",
             input_scope=AnalyzerInputScope.CLOSURE,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
@@ -653,7 +654,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             input_scope=AnalyzerInputScope.UNIT,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             result_cache_version="1",
-            min_cache_runtime_ms=500.0,
+            cacheable=False,
             default_severity="info",
             kinds=(
                 "module.cyclomatic_complexity",

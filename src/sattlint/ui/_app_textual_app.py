@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import select
 import sys
@@ -587,6 +588,15 @@ class SattLintTextualAppImpl(
             self._focus_startup_control()
         if not update_checks_disabled():
             self._start_update_check()
+        # Start the stdin EOF watcher only after the app is running.
+        # Starting it before run() means call_from_thread raises
+        # RuntimeError("App is not running") when stdin is already at EOF.
+        threading.Thread(
+            target=_watch_stdin_for_eof,
+            args=(self,),
+            name="sattlint-stdin-eof-watcher",
+            daemon=True,
+        ).start()
 
     def on_resize(self, event: Resize) -> None:
         self._refresh_settings_width_class(event.size.width)
@@ -659,7 +669,9 @@ def _watch_stdin_for_eof(app: SattLintTextualApp) -> None:
             return
         for _event_fd, event in events:
             if event & (select.POLLHUP | select.POLLERR):
-                app.call_from_thread(app.exit)
+                with contextlib.suppress(RuntimeError):
+                    # App may have exited between poll and call_from_thread.
+                    app.call_from_thread(app.exit)
                 return
 
 
@@ -708,13 +720,6 @@ def run_textual_shell(
     )
     if set_textual_menu_interaction_fn is not None:
         set_textual_menu_interaction_fn(bridge.as_menu_interaction())
-    eof_watcher = threading.Thread(
-        target=_watch_stdin_for_eof,
-        args=(textual_app,),
-        name="sattlint-stdin-eof-watcher",
-        daemon=True,
-    )
-    eof_watcher.start()
     try:
         textual_app.run()
     finally:

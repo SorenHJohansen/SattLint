@@ -2,12 +2,15 @@
 """Tests for _unit_cache_coordinates artifact digest wiring.
 
 Proves that the per-unit cache key computation receives artifact digests
-from the parser's SnapshotAdapter and project source snapshots, and that
-digests are only computed for artifacts the analyzer declares.
+from the run's shared snapshot adapter and project source snapshots, and that
+digests are only computed for artifacts the analyzer declares. Test doubles
+inject the adapter through ``run.snapshot_adapter``, the same seam the target
+execution uses in production.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
@@ -269,7 +272,7 @@ class TestUnitCacheCoordinatesWiring:
 
         project = MagicMock()
 
-        # Mock SnapshotAdapter with trusted datecode digests
+        # Adapter double with trusted datecode digests
         adapter = MagicMock()
         adapter.unit_datecode_digest.return_value = "unit-snap-digest"
         adapter.boundary_datecode_digest.return_value = "boundary-sha"
@@ -295,6 +298,7 @@ class TestUnitCacheCoordinatesWiring:
         run.graph = graph
         run.context = context
         run.cfg = {}
+        run.snapshot_adapter = adapter
 
         spec = _make_spec(
             input_artifacts=(
@@ -306,8 +310,7 @@ class TestUnitCacheCoordinatesWiring:
             ),
         )
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            result = analyzer_workers._unit_cache_coordinates(run, spec)
+        result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is not None
         assert result[0] == "Main"
@@ -362,6 +365,7 @@ class TestUnitCacheCoordinatesWiring:
         run.graph = graph
         run.context = context
         run.cfg = {}
+        run.snapshot_adapter = adapter
 
         # Spec declares ONLY sidecar, no other artifacts
         spec = _make_spec(input_artifacts=(AnalyzerInputArtifact.SIDECAR,))
@@ -377,8 +381,7 @@ class TestUnitCacheCoordinatesWiring:
 
         adapter.sidecar_fingerprint = tracking_sidecar
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            result = analyzer_workers._unit_cache_coordinates(run, spec)
+        result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is not None
         assert sidecar_called, "sidecar_fingerprint should be called for SIDECAR-declaring analyzer"
@@ -413,6 +416,13 @@ class TestUnitCacheCoordinatesWiring:
         spec = _make_spec(input_scope=AnalyzerInputScope.PROJECT)
         assert analyzer_workers._unit_cache_coordinates(run, spec) is None
 
+    def test_returns_none_when_analyzer_is_not_cacheable(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An analyzer declaring cacheable=False bypasses the per-unit cache."""
+        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
+        run = MagicMock()
+        spec = replace(_make_spec(), cacheable=False)
+        assert analyzer_workers._unit_cache_coordinates(run, spec) is None
+
     def test_returns_none_for_per_target_granularity(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
         run = MagicMock()
@@ -430,40 +440,19 @@ class TestUnitCacheCoordinatesWiring:
         )
         assert analyzer_workers._unit_cache_coordinates(run, spec) is None
 
-    def test_returns_none_when_min_cache_runtime_ms_positive(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Analyzers declaring a positive min_cache_runtime_ms bypass the cache."""
+    def test_raises_when_no_adapter_was_injected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A cache-eligible run without the shared adapter is a programming error, not a cache miss."""
         monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
         run = MagicMock()
-        spec = _make_spec()
-        spec = AnalyzerSpec(
-            key=spec.key,
-            name=spec.name,
-            description=spec.description,
-            run=spec.run,
-            version=spec.version,
-            input_scope=spec.input_scope,
-            output_granularity=spec.output_granularity,
-            input_artifacts=spec.input_artifacts,
-            result_cache_version=spec.result_cache_version,
-            min_cache_runtime_ms=500.0,
-        )
-        assert analyzer_workers._unit_cache_coordinates(run, spec) is None
-
-    def test_caches_when_min_cache_runtime_ms_zero(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Analyzers with min_cache_runtime_ms=0.0 (default) use the cache normally."""
-        monkeypatch.setenv("SATTLINT_UNIT_RESULT_CACHE", "1")
-        run, adapter = _trusted_adapter_run()
+        run.snapshot_adapter = None
         spec = _make_spec()
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            result = analyzer_workers._unit_cache_coordinates(run, spec)
-
-        assert result is not None
-        assert result[0] == "Main"
+        with pytest.raises(RuntimeError, match="no shared snapshot adapter"):
+            analyzer_workers._unit_cache_coordinates(run, spec)
 
 
 def _trusted_adapter_run() -> tuple[MagicMock, MagicMock]:
-    """A run double and SnapshotAdapter double with trusted datecode digests."""
+    """A run double and snapshot adapter double with trusted datecode digests."""
     project = MagicMock()
     project.source_snapshots = {}
 
@@ -487,6 +476,7 @@ def _trusted_adapter_run() -> tuple[MagicMock, MagicMock]:
     run.graph = graph
     run.context = context
     run.cfg = {}
+    run.snapshot_adapter = adapter
     return run, adapter
 
 
@@ -501,8 +491,7 @@ class TestLazyBoundaryDigest:
         run, adapter = _trusted_adapter_run()
         spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            result = analyzer_workers._unit_cache_coordinates(run, spec)
+        result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is not None
         assert result[0] == "Main"
@@ -516,10 +505,7 @@ class TestLazyBoundaryDigest:
         run, adapter = _trusted_adapter_run()
         spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
 
-        with (
-            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
-            patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key,
-        ):
+        with patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key:
             result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is not None
@@ -533,10 +519,7 @@ class TestLazyBoundaryDigest:
         run, adapter = _trusted_adapter_run()
         spec = _make_spec(input_scope=AnalyzerInputScope.CLOSURE)
 
-        with (
-            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
-            patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key,
-        ):
+        with patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key:
             result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is not None
@@ -550,10 +533,7 @@ class TestLazyBoundaryDigest:
         run, adapter = _trusted_adapter_run()
         spec = _make_spec(input_scope=AnalyzerInputScope.TARGET_GRAPH)
 
-        with (
-            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
-            patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key,
-        ):
+        with patch.object(analyzer_workers, "compute_unit_result_cache_key", return_value="fake-entry") as mock_key:
             result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is not None
@@ -568,8 +548,7 @@ class TestLazyBoundaryDigest:
         adapter.boundary_datecode_digest.return_value = None
         spec = _make_spec(input_scope=AnalyzerInputScope.CLOSURE)
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            result = analyzer_workers._unit_cache_coordinates(run, spec)
+        result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is None
 
@@ -580,8 +559,7 @@ class TestLazyBoundaryDigest:
         adapter.boundary_datecode_digest.side_effect = OSError("disk read failed")
         spec = _make_spec(input_scope=AnalyzerInputScope.CLOSURE)
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            result = analyzer_workers._unit_cache_coordinates(run, spec)
+        result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is None
 
@@ -594,8 +572,7 @@ class TestLazyBoundaryDigest:
         adapter.boundary_datecode_digest.side_effect = OSError("must never be called")
         spec = _make_spec(input_scope=AnalyzerInputScope.UNIT)
 
-        with patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter):
-            result = analyzer_workers._unit_cache_coordinates(run, spec)
+        result = analyzer_workers._unit_cache_coordinates(run, spec)
 
         assert result is not None
         adapter.boundary_datecode_digest.assert_not_called()
@@ -614,7 +591,7 @@ class TestAnalyzeJobComputesCoordinatesOnce:
         cache = MagicMock()
         cache.load.return_value = None
 
-        run, adapter = _trusted_adapter_run()
+        run, _adapter = _trusted_adapter_run()
         run.unit_result_cache = cache
         run.specs = {spec.key: spec}
         run.target_name = "TargetA"
@@ -635,14 +612,11 @@ class TestAnalyzeJobComputesCoordinatesOnce:
         )
         monkeypatch.setattr(analyzer_workers, "extract_report_findings", MagicMock(return_value=()))
 
-        with (
-            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
-            patch.object(
-                analyzer_workers,
-                "_unit_cache_coordinates",
-                wraps=analyzer_workers._unit_cache_coordinates,
-            ) as mock_coords,
-        ):
+        with patch.object(
+            analyzer_workers,
+            "_unit_cache_coordinates",
+            wraps=analyzer_workers._unit_cache_coordinates,
+        ) as mock_coords:
             analyzer_workers.analyze_job(run, spec.key)
 
         assert mock_coords.call_count == 1
@@ -666,18 +640,15 @@ class TestAnalyzeJobComputesCoordinatesOnce:
         cache = MagicMock()
         cache.load.return_value = record
 
-        run, adapter = _trusted_adapter_run()
+        run, _adapter = _trusted_adapter_run()
         run.unit_result_cache = cache
         run.specs = {spec.key: spec}
 
-        with (
-            patch.object(analyzer_workers, "SnapshotAdapter", return_value=adapter),
-            patch.object(
-                analyzer_workers,
-                "_unit_cache_coordinates",
-                wraps=analyzer_workers._unit_cache_coordinates,
-            ) as mock_coords,
-        ):
+        with patch.object(
+            analyzer_workers,
+            "_unit_cache_coordinates",
+            wraps=analyzer_workers._unit_cache_coordinates,
+        ) as mock_coords:
             analyzer_workers.analyze_job(run, spec.key)
 
         assert mock_coords.call_count == 1

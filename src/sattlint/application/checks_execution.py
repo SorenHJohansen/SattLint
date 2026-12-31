@@ -43,6 +43,7 @@ from . import output as output_module
 from .checks_records import snapshot_module_tree
 from .checks_results import ChecksAnalyzerResult, ChecksTargetResult, ReportDetail
 from .findings import FindingSourceIndex, build_source_index, extract_report_findings, locate_findings
+from .snapshot_adapter import MemoizedSnapshotAdapter
 
 __all__ = [
     "PRESENTATION_ENTRY_KEY",
@@ -632,6 +633,10 @@ def execute_target(
         report_detail=execution.report_detail,
         snapshot_cache=snapshot_cache,
         unit_result_cache=execution.unit_result_cache,
+        # One memoizing adapter per target run, shared by every analyzer, so
+        # the datecode digests compute once per unit per run. Only needed when
+        # the per-unit result cache can compute coordinates at all.
+        snapshot_adapter=(MemoizedSnapshotAdapter(graph.project) if execution.unit_result_cache is not None else None),
     )
     executions = _iter_analyzer_executions(
         run,

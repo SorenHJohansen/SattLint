@@ -100,7 +100,7 @@
   "src/sattlint/analyzers/alarm_integrity.py": {
     "any": 0,
     "cast": 0,
-    "object": 5,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
@@ -2125,6 +2125,13 @@
     "cast": 1,
     "object": 7,
     "pyright": 0,
+    "type_ignore": 0
+  },
+  "tests/app/test_snapshot_adapter.py": {
+    "any": 0,
+    "cast": 1,
+    "object": 0,
+    "pyright": 1,
     "type_ignore": 0
   },
   "tests/app/test_subprocess_analysis.py": {
