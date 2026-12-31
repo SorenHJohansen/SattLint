@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from sattlint.parser_api import (
@@ -22,7 +22,6 @@ from ..resolution import (
     varname_full,
 )
 from ..resolution import moduletype_label as format_moduletype_label
-from ..resolution import resolve_moduletype_def_strict as _resolve_moduletype_def_strict
 from ..utils.casefolding import casefold_key, identifier_key
 from . import _alarm_path_traversal as _alarm_path_traversal_module
 from ._alarm_composite_tags import (
@@ -70,34 +69,6 @@ _ALARM_SOURCE_MODULETYPE_NAMES: frozenset[str] = frozenset(
         "eventdetector2",
     }
 )
-
-
-def _default_resolve_moduletype_def_strict(
-    base_picture: BasePicture,
-    moduletype_name: str,
-    *,
-    current_library: str | None = None,
-    current_file: str | None = None,
-    unavailable_libraries: set[str] | None = None,
-    moduletype_index: object | None = None,
-    library_dependencies: object | None = None,
-    source_dependencies: object | None = None,
-    respect_privacy: bool = True,
-) -> ModuleTypeDef:
-    return _resolve_moduletype_def_strict(
-        base_picture,
-        moduletype_name,
-        current_library=current_library,
-        current_file=current_file,
-        unavailable_libraries=unavailable_libraries,
-        moduletype_index=moduletype_index,
-        library_dependencies=library_dependencies,
-        source_dependencies=source_dependencies,
-        respect_privacy=respect_privacy,
-    )
-
-
-resolve_moduletype_def_strict = _default_resolve_moduletype_def_strict
 
 
 _AlarmBooleanWriteSummary = _alarm_path_traversal_module.AlarmBooleanWriteSummary
@@ -182,12 +153,14 @@ class AlarmIntegrityAnalyzer:
         *,
         analyzed_target_is_library: bool = False,
         graph: ProjectGraph | None = None,
+        resolve_moduletype_fn: Callable[[BasePicture, str, str | None, set[str]], ModuleTypeDef] | None = None,
     ) -> None:
         self.bp = base_picture
         self._semantic = SemanticSession(base_picture, graph=graph)
         self._parameters = ContractParameterLookup(base_picture, self._semantic)
         self._unavailable_libraries = unavailable_libraries or set()
         self._analyzed_target_is_library = analyzed_target_is_library
+        self._resolve_moduletype_fn = resolve_moduletype_fn
         self._issues: list[Issue] = []
         self._candidates: list[_AlarmCandidate] = []
         self._composite_tag_candidates: list[CompositeTagCandidate] = []
@@ -483,13 +456,13 @@ class AlarmIntegrityAnalyzer:
         inst: ModuleTypeInstance,
         current_library: str | None,
     ) -> ModuleTypeDef | None:
-        if resolve_moduletype_def_strict is not _default_resolve_moduletype_def_strict:
+        if self._resolve_moduletype_fn is not None:
             try:
-                return resolve_moduletype_def_strict(
+                return self._resolve_moduletype_fn(
                     self.bp,
                     inst.moduletype_name,
-                    current_library=current_library,
-                    unavailable_libraries=self._unavailable_libraries,
+                    current_library,
+                    self._unavailable_libraries,
                 )
             except ValueError:
                 return None

@@ -582,7 +582,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.alarm_integrity",
             entrypoint="run",
-            version="2026-12-26-contract-scope-batch-1",
+            version="2026-12-31-alarm-resolver-di-1",
             input_scope=AnalyzerInputScope.CLOSURE,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             input_artifacts=(AnalyzerInputArtifact.SIDECAR,),
