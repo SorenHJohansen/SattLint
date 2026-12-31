@@ -360,6 +360,15 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 - The Plugins view keeps the selected row highlighted across inventory
   refreshes and reports multiline plugin results in the status bar as a single
   line.
+- Upgraded pytest to 9.0.3 or later to resolve CVE-2025-71176 (GHSA-6w46-j5rx-g56g),
+  a temporary directory permission vulnerability in pytest before 9.0.3. The
+  pytest-textual-snapshot dependency pinned syrupy 4.8.0 which required
+  pytest<9, blocking the upgrade. Replaced pytest-textual-snapshot with a
+  custom `snap_compare` fixture in `tests/app/_snapshot_compare.py` that
+  renders Textual apps to SVG via `textual._doc.take_svg_screenshot` and
+  compares against stored snapshots directly, removing the pytest-textual-snapshot
+  and syrupy dependencies entirely. The `_restrictive_tmp_path_permissions`
+  mitigation fixture in `tests/conftest.py` is no longer needed and was removed.
 
 ## [2026.12.2] - 2026-12-17
 

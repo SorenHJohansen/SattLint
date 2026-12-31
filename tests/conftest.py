@@ -15,6 +15,8 @@ from sattlint.cache import manager as cache_manager_module
 from sattlint.config import paths as config_paths_module
 from tests.helpers.marker_policy import POLICY_MARKERS, markers_for
 
+pytest_plugins = ["tests.app._snapshot_compare"]
+
 # Ensure `src/` is on sys.path so `import sattlint` works in dev/test runs.
 _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
@@ -128,20 +130,6 @@ def _isolate_installed_plugin_entry_points(monkeypatch: pytest.MonkeyPatch) -> I
     analyzer_plugin_module.clear_registered_plugin_analyzers()
     yield
     analyzer_plugin_module.clear_registered_plugin_analyzers()
-
-
-@pytest.fixture(autouse=True)
-def _restrictive_tmp_path_permissions(tmp_path: Path) -> Iterator[None]:
-    """Enforce mode 0o700 on tmp_path (PYSEC-2026-1845 mitigation).
-
-    pytest < 9.0.3 creates per-test temporary directories with default umask
-    permissions, which can be world-readable on multi-user systems. No upgrade
-    path exists because pytest-textual-snapshot pins syrupy 4.8.0, which
-    requires pytest<9. This fixture restricts directory permissions as a
-    compensating control until a compatible pytest release is available.
-    """
-    tmp_path.chmod(0o700)
-    yield
 
 
 @pytest.fixture(autouse=True)
