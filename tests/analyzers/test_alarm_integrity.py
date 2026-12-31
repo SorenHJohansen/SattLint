@@ -857,12 +857,8 @@ def test_alarm_integrity_resolves_moduletype_via_semantic_session_when_default_f
         parametermappings=[],
     )
 
-    # Default path: resolve_moduletype_def_strict is _default_resolve_moduletype_def_strict,
-    # so the semantic session resolves the moduletype from the base picture.
-    assert (
-        alarm_integrity_module.resolve_moduletype_def_strict
-        is alarm_integrity_module._default_resolve_moduletype_def_strict
-    )
+    # Production path: no resolve_moduletype_fn injected, so the semantic
+    # session resolves the moduletype from the base picture.
     result = analyzer._resolve_moduletype(instance, None)
     assert result is not None
     assert result.name == "EventDetector1"
