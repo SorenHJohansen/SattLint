@@ -8,6 +8,8 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+## [2026.12.4] - 2026-12-31
+
 ### Added
 
 - The per-unit result cache now implements all four eviction strategies from

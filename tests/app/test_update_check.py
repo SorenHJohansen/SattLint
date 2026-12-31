@@ -8,9 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from sattlint.__version__ import __version__ as package_version
 from sattlint.application import update_check
 from sattlint.cli.entry import build_cli_parser, run_cli
 from sattlint.utils import update_cache
+
+NEWER_VERSION = "2099.12.31"
 
 
 def _fetcher(version: str | None, error: str | None = None):
@@ -22,7 +25,7 @@ def _fetcher(version: str | None, error: str | None = None):
 
 
 def test_newer_calendar_version() -> None:
-    assert update_check.is_newer_version("2026.12.2", "2026.11.6") is True
+    assert update_check.is_newer_version("2026.12.3", "2026.11.6") is True
     assert update_check.is_newer_version("2026.11.6", "2026.11.6") is False
     assert update_check.is_newer_version("2026.10.9", "2026.11.6") is False
 
@@ -37,15 +40,15 @@ def test_refresh_writes_cache_and_reports_advisory(tmp_path: Path, monkeypatch: 
         refresh=True,
         cache_path=cache,
         now=1000.0,
-        fetcher=_fetcher("2026.12.4"),
+        fetcher=_fetcher(NEWER_VERSION),
     )
 
     assert status is not None
     assert status.update_available is True
     assert status.advisory is not None
-    assert "2026.12.4" in status.advisory
+    assert NEWER_VERSION in status.advisory
     payload = json.loads(cache.read_text(encoding="utf-8"))
-    assert payload["latest_version"] == "2026.12.4"
+    assert payload["latest_version"] == NEWER_VERSION
 
 
 def test_fresh_cache_does_not_use_the_fetcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,11 +59,11 @@ def test_fresh_cache_does_not_use_the_fetcher(tmp_path: Path, monkeypatch: pytes
     def _unexpected(*_args: object, **_kwargs: object) -> tuple[str | None, str | None]:
         raise AssertionError("network fetch should not run for a fresh cache")
 
-    update_check.check_for_update(refresh=True, cache_path=cache, now=1000.0, fetcher=_fetcher("2026.12.2"))
+    update_check.check_for_update(refresh=True, cache_path=cache, now=1000.0, fetcher=_fetcher("2026.12.3"))
     status = update_check.check_for_update(refresh=True, cache_path=cache, now=1001.0, fetcher=_unexpected)
 
     assert status is not None
-    assert status.latest_version == "2026.12.2"
+    assert status.latest_version == "2026.12.3"
 
 
 def test_force_refreshes_a_fresh_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,17 +71,17 @@ def test_force_refreshes_a_fresh_cache(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     cache = tmp_path / "update.json"
 
-    update_check.check_for_update(refresh=True, cache_path=cache, now=1000.0, fetcher=_fetcher("2026.12.2"))
+    update_check.check_for_update(refresh=True, cache_path=cache, now=1000.0, fetcher=_fetcher("2026.12.3"))
     status = update_check.check_for_update(
         refresh=True,
         force=True,
         cache_path=cache,
         now=1001.0,
-        fetcher=_fetcher("2026.12.3"),
+        fetcher=_fetcher("2026.12.4"),
     )
 
     assert status is not None
-    assert status.latest_version == "2026.12.3"
+    assert status.latest_version == "2026.12.4"
     assert status.checked_at == 1001.0
 
 
@@ -87,16 +90,16 @@ def test_stale_cache_refreshes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     cache = tmp_path / "update.json"
 
-    update_check.check_for_update(refresh=True, cache_path=cache, now=1000.0, fetcher=_fetcher("2026.12.2"))
+    update_check.check_for_update(refresh=True, cache_path=cache, now=1000.0, fetcher=_fetcher("2026.12.3"))
     status = update_check.check_for_update(
         refresh=True,
         cache_path=cache,
         now=1000.0 + update_check.UPDATE_CHECK_INTERVAL_SECONDS + 1,
-        fetcher=_fetcher("2026.12.3"),
+        fetcher=_fetcher("2026.12.4"),
     )
 
     assert status is not None
-    assert status.latest_version == "2026.12.3"
+    assert status.latest_version == "2026.12.4"
 
 
 def test_fetch_failure_is_silent_and_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,17 +130,17 @@ def test_corrupt_cache_is_treated_as_stale(tmp_path: Path, monkeypatch: pytest.M
         refresh=True,
         cache_path=cache,
         now=1000.0,
-        fetcher=_fetcher("2026.12.2"),
+        fetcher=_fetcher("2026.12.3"),
     )
 
     assert status is not None
-    assert status.latest_version == "2026.12.2"
+    assert status.latest_version == "2026.12.3"
 
 
 def test_disabled_environment_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SATTLINT_NO_UPDATE_CHECK", "1")
 
-    assert update_check.check_for_update(refresh=True, fetcher=_fetcher("2026.12.2")) is None
+    assert update_check.check_for_update(refresh=True, fetcher=_fetcher("2026.12.3")) is None
 
 
 def test_cached_notice_never_fetches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -145,7 +148,7 @@ def test_cached_notice_never_fetches(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     cache = tmp_path / "update.json"
     cache.write_text(
-        json.dumps({"checked_at": 1000.0, "latest_version": "2026.12.4", "error": None}),
+        json.dumps({"checked_at": 1000.0, "latest_version": NEWER_VERSION, "error": None}),
         encoding="utf-8",
     )
 
@@ -177,10 +180,10 @@ def test_fetch_latest_version_success(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         update_check,
         "urlopen",
-        lambda _url, timeout: _Response(b'{"info": {"version": "2026.12.3"}}'),
+        lambda _url, timeout: _Response(b'{"info": {"version": "2026.12.4"}}'),
     )
 
-    assert update_check._fetch_latest_version("https://example", timeout=1.0) == ("2026.12.3", None)
+    assert update_check._fetch_latest_version("https://example", timeout=1.0) == ("2026.12.4", None)
 
 
 @pytest.mark.parametrize(
@@ -212,10 +215,10 @@ def test_fetch_latest_version_reports_os_error(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_update_status_payload_and_disabled_flag() -> None:
-    status = update_check.UpdateStatus("2026.12.1", "2026.12.3", 1.0, True)
+    status = update_check.UpdateStatus("2026.12.2", "2026.12.4", 1.0, True)
     assert update_check.update_status_payload(status) == {
-        "current_version": "2026.12.1",
-        "latest_version": "2026.12.3",
+        "current_version": "2026.12.2",
+        "latest_version": "2026.12.4",
         "checked_at": 1.0,
         "update_available": True,
         "error": None,
@@ -240,11 +243,11 @@ def test_corrupt_utf8_cache_is_ignored(tmp_path: Path, monkeypatch: pytest.Monke
         refresh=True,
         cache_path=cache,
         now=1000.0,
-        fetcher=_fetcher("2026.12.3"),
+        fetcher=_fetcher("2026.12.4"),
     )
 
     assert status is not None
-    assert status.latest_version == "2026.12.3"
+    assert status.latest_version == "2026.12.4"
 
 
 def test_cached_notice_handles_missing_and_old_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -254,7 +257,7 @@ def test_cached_notice_handles_missing_and_old_versions(tmp_path: Path, monkeypa
     assert update_check.cached_update_notice(path=missing) is None
 
     old = tmp_path / "old.json"
-    old.write_text(json.dumps({"checked_at": 1.0, "latest_version": "2026.12.1"}), encoding="utf-8")
+    old.write_text(json.dumps({"checked_at": 1.0, "latest_version": "2026.12.2"}), encoding="utf-8")
     assert update_check.cached_update_notice(path=old) is None
 
 
@@ -294,7 +297,7 @@ def _prepare_update_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     monkeypatch.delenv("NO_UPDATE_CHECK", raising=False)
     cache = tmp_path / "update.json"
     cache.write_text(
-        json.dumps({"checked_at": 1.0, "latest_version": "2026.12.4", "error": None}),
+        json.dumps({"checked_at": 1.0, "latest_version": NEWER_VERSION, "error": None}),
         encoding="utf-8",
     )
     config = tmp_path / "config.toml"
@@ -313,8 +316,8 @@ def test_version_prints_the_cached_advisory(
         build_cli_parser().parse_args(["--version"])
 
     output = capsys.readouterr().out
-    assert "sattlint 2026.12.3" in output
-    assert "Update available: 2026.12.4" in output
+    assert f"sattlint {package_version}" in output
+    assert f"Update available: {NEWER_VERSION}" in output
 
 
 def test_text_command_prints_cached_advisory_on_stderr(
@@ -324,7 +327,7 @@ def test_text_command_prints_cached_advisory_on_stderr(
 
     assert run_cli(["analyzers", "list"]) == 0
     captured = capsys.readouterr()
-    assert "Update available: 2026.12.4" in captured.err
+    assert f"Update available: {NEWER_VERSION}" in captured.err
 
 
 def test_machine_format_and_quiet_suppress_the_advisory(
@@ -344,7 +347,7 @@ def test_write_cache_ignores_oserror(monkeypatch: pytest.MonkeyPatch, tmp_path: 
         raise OSError("read only")
 
     monkeypatch.setattr(Path, "write_text", _fail)
-    update_check._write_cache(tmp_path / "update.json", {"latest_version": "2026.12.2"})
+    update_check._write_cache(tmp_path / "update.json", {"latest_version": "2026.12.3"})
 
     # The cache write failure leaves no partial artifact behind.
     assert list(tmp_path.glob("update.json*")) == []
@@ -358,14 +361,14 @@ def test_read_cache_rejects_non_object_payload(tmp_path: Path) -> None:
 
 
 def test_non_calendar_versions_compare_as_text() -> None:
-    assert update_check.is_newer_version("2026.12.1", "2026.12.1rc1") is True
-    assert update_check.is_newer_version("2026.12.1rc1", "2026.12.1rc1") is False
+    assert update_check.is_newer_version("2026.12.2", "2026.12.2rc1") is True
+    assert update_check.is_newer_version("2026.12.2rc1", "2026.12.2rc1") is False
 
 
 def test_cached_notice_respects_the_disabled_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cache = tmp_path / "update.json"
     cache.write_text(
-        json.dumps({"checked_at": 1.0, "latest_version": "2026.12.2", "error": None}),
+        json.dumps({"checked_at": 1.0, "latest_version": "2026.12.3", "error": None}),
         encoding="utf-8",
     )
     monkeypatch.setenv("SATTLINT_NO_UPDATE_CHECK", "1")
@@ -401,7 +404,7 @@ def test_version_skips_the_advisory_when_updates_are_disabled(
         build_cli_parser().parse_args(["--version"])
 
     output = capsys.readouterr().out
-    assert "sattlint 2026.12.3" in output
+    assert f"sattlint {package_version}" in output
     assert "Update available" not in output
 
 
@@ -416,30 +419,30 @@ def test_text_command_skips_the_advisory_when_updates_are_disabled(
 
 
 def test_pre_release_is_not_newer_than_the_release() -> None:
-    assert update_check.is_newer_version("2026.12.1rc1", "2026.12.1") is False
+    assert update_check.is_newer_version("2026.12.2rc1", "2026.12.2") is False
 
 
 def test_post_release_and_v_prefix_are_compared_by_calendar_base() -> None:
-    assert update_check.is_newer_version("2026.12.1.post1", "2026.12.1") is True
-    assert update_check.is_newer_version("v2026.12.2", "2026.12.1") is True
-    assert update_check.is_newer_version("v2026.12.1", "2026.12.1") is False
+    assert update_check.is_newer_version("2026.12.2.post1", "2026.12.2") is True
+    assert update_check.is_newer_version("v2026.12.3", "2026.12.2") is True
+    assert update_check.is_newer_version("v2026.12.2", "2026.12.2") is False
 
 
 def test_a_malformed_checked_at_is_ignored() -> None:
-    status = update_check._status_from_cache({"latest_version": "2026.12.2", "checked_at": "not a number"})
+    status = update_check._status_from_cache({"latest_version": "2026.12.3", "checked_at": "not a number"})
 
     assert status is not None
     assert status.checked_at is None
 
 
 def test_non_calendar_versions_fall_back_to_string_comparison() -> None:
-    assert update_check.is_newer_version("beta", "2026.12.1") is True
+    assert update_check.is_newer_version("beta", "2026.12.2") is True
     assert update_check.is_newer_version("beta", "beta") is False
 
 
 def test_unknown_suffix_is_older_than_the_release() -> None:
-    assert update_check.is_newer_version("2026.12.1.unknown", "2026.12.1") is False
+    assert update_check.is_newer_version("2026.12.2.unknown", "2026.12.2") is False
 
 
 def test_equal_rank_suffixes_compare_lexically() -> None:
-    assert update_check.is_newer_version("2026.12.1.zzz", "2026.12.1.yyy") is True
+    assert update_check.is_newer_version("2026.12.2.zzz", "2026.12.2.yyy") is True
