@@ -389,6 +389,24 @@ def test_read_only_field_label_preserves_field_name() -> None:
     assert "Plant.Boolean1" in results_module._context_label(legacy)
 
 
+def test_context_label_includes_variable_name_for_non_field_kinds() -> None:
+    finding = AnalysisFinding(
+        kind="high_fan_in_out",
+        message="[Root] high fan-in",
+        data={"variable_name": "PressJ002Dv", "context": "high fan-in with 10 readers"},
+    )
+    assert results_module._context_label(finding) == "PressJ002Dv: high fan-in with 10 readers"
+
+
+def test_context_label_returns_variable_name_when_no_context() -> None:
+    finding = AnalysisFinding(
+        kind="unused",
+        message="[Root] unused variable",
+        data={"variable_name": "OrphanVar"},
+    )
+    assert results_module._context_label(finding) == "OrphanVar"
+
+
 def test_module_navigation_shows_only_invoked_type_and_keeps_its_findings() -> None:
     root = RunModuleRecord(
         name="Lib:BasePicture",
