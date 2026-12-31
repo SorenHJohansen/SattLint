@@ -29,6 +29,7 @@ Public repo. Describe behavior, not origin. SattLint is unofficial; do not imply
 ## SattLine Semantics
 
 - A module type is always instantiated where declared. A `TypeDef:` path with no instance after target rewrite names dependency code outside analyzed scope; analyzers drop it. Do not add special cases for uninvoked target-owned types.
+- Datecodes are authoritative. Equal effective datecodes prove unchanged content. Do not add per-declaration source hashing to "verify" this. Cache keys based on datecode digests are correct by construction.
 
 ## Critical Invariants
 

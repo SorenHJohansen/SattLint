@@ -44,15 +44,19 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   Analyzers that read published facts from the `variables` analyzer (`sfc`,
   `same-cycle`) are not yet cache-enabled because a warm cache hit must
   re-publish those facts for downstream consumers.
-- The per-unit result cache now supports time-threshold gating via the
-  `min_cache_runtime_ms` field on `AnalyzerSpec`. Analyzers whose typical
-  runtime is below the cache key computation overhead (~50ms per analyzer
-  per unit) declare a positive threshold to bypass the cache, because the
-  key computation cost would exceed the analyzer runtime. The fast
-  analyzers `cyclomatic-complexity` (~30ms), `module-layout` (~70ms), and
-  `comment-code` (~150ms) set `min_cache_runtime_ms=500.0` to opt out.
-  Slow analyzers like `variables` (~24s) and `dataflow` (~2.8s) keep the
-  default of 0.0, which always uses the cache when eligible.
+- The per-unit result cache shares one memoizing snapshot adapter across
+  all analyzers in a target run, so the parser's datecode digests (unit
+  content, dependency boundary, and revision inventory) compute once per
+  unit per run instead of once per analyzer.
+- Analyzer metadata carries a `cacheable` flag. An analyzer that declares
+  `cacheable = False` always runs and never stores or serves per-unit cache
+  entries, which suits analyzers whose typical runtime is below the cache
+  key computation cost. The fast analyzers `cyclomatic-complexity`,
+  `module-layout`, and `comment-code` opt out this way.
+- The `picture-display-paths` analyzer declares the graphics artifact in
+  its input artifacts alongside the sidecar, because it reads graphics
+  attachments. When its per-unit cache version is set, an edit to a unit's
+  graphics companion will invalidate its cached entries.
 - `sattlint analyze --prewarm` populates the per-unit result cache without
   writing a run record. It runs all selected analyzers, writes cache entries,
   and exits, which is useful for CI warm-up or pre-populating a cache before
