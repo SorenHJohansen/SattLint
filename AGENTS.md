@@ -77,6 +77,36 @@
 - `.opencode/agents/` holds the reviewer subagent. `.opencode/commands/` holds `fast`, `verify`, `review`, and `release`.
 - The pull request template is the smallest checklist a change must satisfy.
 
+## CI Gates (Easy to Miss)
+
+These gates fail CI if not handled. They are enforced by tests, not by pre-commit.
+
+### Analyzer cache version bumps
+
+`tests/cache/test_analyzer_cache_versions.py` fingerprints each analyzer's
+implementation. When you change code inside `src/sattlint/analyzers/` (excluding
+wiring files like `_registry_spec_templates.py`), you MUST:
+
+1. Bump the analyzer's `version` marker in `src/sattlint/analyzers/_registry_spec_templates.py`
+   (use a date-based format like `2026-12-31-descriptive-name-1`)
+2. Run the test to get the new digest from the failure message:
+   `PYTHONPATH=src .venv/bin/python -m pytest tests/cache/test_analyzer_cache_versions.py -x --no-cov -q`
+3. Update the digest pin in `PINS` in `tests/cache/test_analyzer_cache_versions.py`
+
+The test failure message tells you exactly which analyzers changed and what
+their new digests are.
+
+### Typing budget ledger
+
+`typing-budget.json` tracks type complexity per file. After changing any file
+with type annotations, run:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/typing_budget.py --update
+```
+
+Then verify: `PYTHONPATH=src .venv/bin/python -m pytest tests/test_typing_budget.py -x --no-cov -q`
+
 ## Standing Directives
 
 These override all other guidance. They apply to every session.
