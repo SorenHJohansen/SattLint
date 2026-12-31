@@ -1,4 +1,4 @@
-# pyright: reportPrivateUsage=false
+# pyright: reportPrivateUsage=false, reportUnknownVariableType=false
 """Custom snap_compare fixture replacing pytest-textual-snapshot.
 
 Renders a Textual app to SVG via textual._doc.take_svg_screenshot, normalizes
@@ -42,7 +42,7 @@ def snap_compare(request: pytest.FixtureRequest) -> Callable[..., bool]:
         app: App[Any],
         press: Iterable[str] = (),
         terminal_size: tuple[int, int] = (80, 24),
-        run_before: Callable[[Pilot], Awaitable[None] | None] | None = None,
+        run_before: Callable[[Pilot[Any]], Awaitable[None] | None] | None = None,
     ) -> bool:
         actual_svg = take_svg_screenshot(
             app=app,
