@@ -144,7 +144,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.variables",
             entrypoint="run",
-            version="2026-12-25-analyzer-metadata-1",
+            version="2026-12-31-per-context-summaries-1",
             input_scope=AnalyzerInputScope.CLOSURE,
             output_granularity=AnalyzerOutputGranularity.PER_UNIT,
             input_artifacts=(
@@ -205,7 +205,7 @@ def default_spec_templates() -> tuple[AnalyzerSpecTemplate, ...]:
             ),
             module="sattlint.analyzers.datatype_fields",
             entrypoint="run",
-            version="2026-12-25-analyzer-metadata-1",
+            version="2026-12-31-per-context-summaries-1",
             input_scope=AnalyzerInputScope.PROJECT,
             output_granularity=AnalyzerOutputGranularity.PER_TARGET,
             input_artifacts=(

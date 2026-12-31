@@ -322,10 +322,17 @@ def _context_label(finding: AnalysisFinding) -> str:
         field_prefix = f"datatype '{datatype}'."
         return message.removeprefix(field_prefix)
     data = finding.data
+    variable = data.get("variable_name")
     if finding.kind in {"field_read_only", "field_never_read"}:
-        variable = data.get("variable_name")
         field = data.get("field_path")
-        return f"{variable}.{field}" if variable and field else message
+        if variable and field:
+            return f"{variable}.{field}"
+        return message
+    if variable:
+        context = data.get("relation", data.get("context"))
+        if context:
+            return f"{variable}: {context}"
+        return str(variable)
     context = data.get("relation", data.get("context"))
     if context:
         return str(context)

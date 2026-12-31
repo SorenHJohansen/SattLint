@@ -215,16 +215,16 @@ def _build_root_variable_access_summaries(
     return summaries
 
 
-def _build_moduletype_variable_access_summaries(  # noqa: PLR0915
+def _build_moduletype_variable_access_summaries(
     self: VariablesAnalyzer,
 ) -> list[tuple[tuple[str, ...], Variable, _RootVariableAccessSummary, DeclarationRole]]:
     """Fan-in/out summaries for root-owned module-type local variables.
 
     A library's largest shared state usually lives in a module type, not in the
-    base picture. Each concrete instantiation contributes its own summary, so a
-    finding is reported at an instance that actually contains the accesses.
-    Accesses made while the type body is analyzed under its ``TypeDef:`` path
-    are shared by every instantiation and are counted for each of them.
+    base picture. Each context (typedef body or concrete instance) gets its own
+    summary, so a finding is reported only at the context that actually
+    contains the accesses. Accesses in the typedef body are reported at the
+    declaration site, not multiplied across every instance.
     """
     moduletype_variables: dict[int, Variable] = {}
     moduletype_parameter_ids: set[int] = set()
@@ -244,9 +244,6 @@ def _build_moduletype_variable_access_summaries(  # noqa: PLR0915
 
     locals_by_context: dict[tuple[str, ...], dict[str, Variable]] = {}
     display_by_context: dict[tuple[str, ...], tuple[str, ...]] = {}
-    typedef_body_contexts: set[tuple[str, ...]] = set()
-    concrete_contexts_by_variable: dict[int, list[tuple[str, ...]]] = {}
-    typedef_contexts_by_variable: dict[int, list[tuple[str, ...]]] = {}
     for module_path, context in self.contexts_by_module_path.items():
         context_key = tuple(identifier_key(str(segment)) for segment in module_path)
         local_names: dict[str, Variable] = {}
@@ -258,23 +255,8 @@ def _build_moduletype_variable_access_summaries(  # noqa: PLR0915
         display_path = tuple(str(segment) for segment in module_path)
         locals_by_context[context_key] = local_names
         display_by_context[context_key] = display_path
-        is_typedef_body = bool(display_path) and display_path[-1].startswith("TypeDef:")
-        if is_typedef_body:
-            typedef_body_contexts.add(context_key)
-        for variable in local_names.values():
-            target = typedef_contexts_by_variable if is_typedef_body else concrete_contexts_by_variable
-            target.setdefault(id(variable), []).append(context_key)
-
-    # A concrete instance owns its finding. Only a type that has no concrete
-    # instance falls back to its declaration path.
-    target_contexts_by_variable: dict[int, list[tuple[str, ...]]] = {}
-    for variable_id, contexts in concrete_contexts_by_variable.items():
-        target_contexts_by_variable[variable_id] = contexts
-    for variable_id, contexts in typedef_contexts_by_variable.items():
-        target_contexts_by_variable.setdefault(variable_id, contexts)
 
     summaries: dict[tuple[tuple[str, ...], int], _RootVariableAccessSummary] = {}
-    template_by_variable: dict[int, _RootVariableAccessSummary] = {}
     variables: dict[int, Variable] = {}
     for path_key, events in _iter_access_graph_by_path_items(self):
         # The local variable sits immediately after its module-instance path.
@@ -293,18 +275,13 @@ def _build_moduletype_variable_access_summaries(  # noqa: PLR0915
             matching = _events_for_declaration(events, variable_id)
             if not matching:
                 break
-            if context_key in typedef_body_contexts:
-                target_contexts = target_contexts_by_variable[variable_id]
-            else:
-                target_contexts = [context_key]
-            template = template_by_variable.get(variable_id)
+            summary_key = (context_key, variable_id)
+            template = summaries.get(summary_key)
             if template is None:
                 template = _RootVariableAccessSummary()
-                template_by_variable[variable_id] = template
+                summaries[summary_key] = template
             for event in matching:
                 _record_access_event(template, event, label_start=split)
-            for target_context in target_contexts:
-                summaries[(target_context, variable_id)] = template
             break
 
     return [
