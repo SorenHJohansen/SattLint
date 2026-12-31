@@ -8,6 +8,11 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 ## [Unreleased]
 
+### Changed
+
+- Planning documents are no longer part of the repository. The reviewed coverage
+  exclusion register now lives in [docs/coverage-exclusions.md](docs/coverage-exclusions.md).
+
 ## [2026.12.4] - 2026-12-31
 
 ### Added
