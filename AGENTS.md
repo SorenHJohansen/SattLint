@@ -66,6 +66,7 @@ Enforced by tests, not pre-commit.
 ### Typing budget
 
 After changing files with type annotations:
+
 ```bash
 PYTHONPATH=src .venv/bin/python scripts/typing_budget.py --update
 ```
