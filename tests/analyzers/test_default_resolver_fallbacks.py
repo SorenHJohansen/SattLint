@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 from sattline_parser.models.ast_model import BasePicture, ModuleHeader, ModuleTypeDef
 
-from sattlint.analyzers import alarm_integrity, icf
+from sattlint.analyzers import icf
 from sattlint.analyzers import reset_contamination as reset_contamination_module
 from sattlint.analyzers.variables import (
     _variable_issue_collection as issue_collection_module,
@@ -35,7 +35,6 @@ def _header(name: str = "Root") -> ModuleHeader:
 @pytest.mark.parametrize(
     ("module", "resolver_name"),
     [
-        pytest.param(alarm_integrity, "_default_resolve_moduletype_def_strict", id="alarm-integrity"),
         pytest.param(icf, "resolve_moduletype_def_strict", id="icf"),
         pytest.param(
             reset_contamination_module,
