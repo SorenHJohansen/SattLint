@@ -100,7 +100,7 @@
   "src/sattlint/analyzers/alarm_integrity.py": {
     "any": 0,
     "cast": 0,
-    "object": 5,
+    "object": 2,
     "pyright": 0,
     "type_ignore": 0
   },
