@@ -348,6 +348,9 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
   key, and variable reference access splits names once. Built-in analyzer
   report cache versions and the resolution foundation cache version were bumped
   for the shared framework changes.
+- Removed the OpenSSF Scorecard workflow. The parser repository does not run
+  Scorecard, and the SattLint workflow only surfaced repository-settings
+  findings (branch protection, review policy) rather than code issues.
 
 ### Fixed
 
