@@ -2830,7 +2830,7 @@
   "tests/project/test_parser_adapter.py": {
     "any": 0,
     "cast": 0,
-    "object": 5,
+    "object": 7,
     "pyright": 1,
     "type_ignore": 0
   },

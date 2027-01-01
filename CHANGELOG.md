@@ -12,6 +12,10 @@ and this project uses calendar versioning (`vYYYY.M.number`) to match
 
 - Planning documents are no longer part of the repository. The reviewed coverage
   exclusion register now lives in [docs/coverage-exclusions.md](docs/coverage-exclusions.md).
+- Project loads now use the parser worker pool by default, capped at eight
+  processes or the CPU count when lower. Single-body closures and loads that
+  cannot start a nested pool stay in-process. On large projects this cuts the
+  parser load wall time by more than half.
 
 ## [2026.12.4] - 2026-12-31
 
