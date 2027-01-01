@@ -19,8 +19,10 @@ Checklist:
 7. Build the artifacts with `python -m build` and run
    `python -m twine check dist/*`.
 8. Smoke-test the built wheel in a clean environment.
-9. Propose the exact tag and publish commands, then wait for explicit permission.
-   A `v*` tag push publishes to PyPI.
+9. Propose the exact tag and publish commands before running them. A `v*` tag
+   push publishes to PyPI, so verify the release commit, changelog, and
+   artifacts before pushing the tag.
 
-Do not commit, push, tag, publish, or create a GitHub release without explicit
-permission for that specific action. Propose the exact commands, then wait.
+Feature-branch commits, pushes, and the pull request follow the repository
+workflow. Do not create the release tag or publish until the release version
+and artifacts are verified.

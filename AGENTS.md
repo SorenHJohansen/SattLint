@@ -8,7 +8,7 @@ Public repo. Describe behavior, not origin. SattLint is unofficial; do not imply
 
 ## Quick Reference
 
-**Purpose:** Parser, analyzer, and validation toolchain for SattLine, with CLI and Textual TUI.
+**Purpose:** SattLine analysis, validation, reporting, and Change Review toolchain, with CLI and Textual TUI.
 **Authority:** This file is the root AI guide. No competing workflow docs.
 **Communication:** Terse and concrete.
 
