@@ -16,7 +16,7 @@ Public repo. Describe behavior, not origin. SattLint is unofficial; do not imply
 
 - Use Semble for discovery before broad reading: `tools.semble.search({ query, repo: "<checkout>", content: "all" })`. One focused query, then navigate to results. Use `find_related` only when callers/tests are needed.
 - Use `read`, `grep`, `rg`, `glob` for known files, exact symbols, config keys, or a Semble miss.
-- When a change crosses modules, name the Semble query and top hit in the change summary.
+- Do not include Semble search queries or top-hit results in replies unless the user asks for them.
 
 ## Project System
 
