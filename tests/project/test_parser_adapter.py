@@ -44,6 +44,7 @@ from sattlint.project.parser_adapter import (
     find_dependency_path,
     load_parser_project,
     load_parser_project_batch,
+    load_parser_project_results,
     load_parser_projects,
     read_dependency_names,
     with_load_options,
@@ -794,6 +795,7 @@ class _RecordingProject:
     """Stands in for the parser project so the loader's call can be inspected."""
 
     captured: ClassVar[dict[str, object]] = {}
+    captured_many: ClassVar[dict[str, object]] = {}
 
     @staticmethod
     def load(**kwargs: object) -> SimpleNamespace:
@@ -803,21 +805,68 @@ class _RecordingProject:
             cache_info=SimpleNamespace(enabled=False, disabled_reason=CacheDisabledReason.PRIVACY),
         )
 
+    @staticmethod
+    def load_many(**kwargs: object) -> dict[str, TargetLoadResult]:
+        _RecordingProject.captured_many.update(kwargs)
+        return {}
+
 
 def _record_parser_load(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     _RecordingProject.captured = {}
+    _RecordingProject.captured_many = {}
     monkeypatch.setattr(parser_adapter_module, "SattLineProject", _RecordingProject)
     return _RecordingProject.captured
 
 
+@pytest.mark.parametrize(
+    ("cpu_count", "expected"),
+    [(None, 1), (0, 1), (1, 1), (4, 4), (12, 8), (64, 8)],
+)
+def test_default_parser_workers_is_capped_cpu_count(
+    cpu_count: int | None,
+    expected: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(parser_adapter_module.os, "cpu_count", lambda: cpu_count)
+
+    assert parser_adapter_module._default_parser_workers() == expected
+
+
+def test_binding_defaults_to_fast_parser_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parser_adapter_module.os, "cpu_count", lambda: 12)
+
+    assert _binding(Path("/p")).parser_workers == 8
+
+
 def test_a_binding_without_a_cache_dir_loads_hermetically(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parser_adapter_module.os, "cpu_count", lambda: 12)
     captured = _record_parser_load(monkeypatch)
 
     load_parser_project(_recording_binding(Path("/p"), None), ["Main"])
 
     assert captured["cache_dir"] is None
+    assert captured["workers"] == 8
     assert captured["load_graphics"] is True
     assert captured["load_distribution"] is False
+
+
+def test_many_targets_use_the_fast_parser_worker_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parser_adapter_module.os, "cpu_count", lambda: 12)
+    _record_parser_load(monkeypatch)
+
+    results = load_parser_project_results(_recording_binding(Path("/p"), None), ["Main"], validate=LoadValidation.NONE)
+
+    assert results == {}
+    assert _RecordingProject.captured_many["workers"] == 8
+
+
+def test_explicit_parser_workers_override_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = _record_parser_load(monkeypatch)
+    binding = replace(_recording_binding(Path("/p"), None), parser_workers=3)
+
+    load_parser_project(binding, ["Main"])
+
+    assert captured["workers"] == 3
 
 
 def test_with_load_options_returns_the_binding_when_options_match() -> None:

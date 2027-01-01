@@ -49,7 +49,10 @@ The binding contains:
 - the load mode (`official` or `draft`);
 - an optional debug sink;
 - optional status and timing sinks;
-- the string capacities.
+- the string capacities;
+- the parser worker count, defaulting to the CPU count capped at eight
+  processes. Real closures parse planned bodies in parallel; single-body
+  closures and loads that may not start a nested pool stay in-process.
 
 The parser may keep its own per-file lookup and AST caches under the project
 cache root. It refuses a directory it cannot prove private to the user and

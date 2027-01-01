@@ -34,6 +34,7 @@ Known behaviour approximations:
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -77,6 +78,18 @@ from .loading_support import (
 LoadStageTimingSink = Callable[[str, str, float], None]
 
 _PARSER_CLI_OWNER = "parser CLI"
+_MAX_DEFAULT_PARSER_WORKERS = 8
+
+
+def _default_parser_workers() -> int:
+    """Return the default parser worker count for real project closures.
+
+    Parsing is the dominant project-load cost, and the parser scales a real
+    closure across processes once its planned body count exceeds one. Eight
+    workers measured best on a 12-thread host; the parser falls back to serial
+    parsing for single-body closures and when a nested pool is not allowed.
+    """
+    return max(1, min(_MAX_DEFAULT_PARSER_WORKERS, os.cpu_count() or 1))
 
 
 @dataclass(frozen=True)
@@ -220,6 +233,10 @@ class ParserProjectBinding:
     load_graphics: bool = True
     #: SattLint never inspects distribution companion contents.
     load_distribution: bool = False
+    #: Parser worker processes for planned bodies. The default uses the fast
+    #: multi-process path, capped at eight workers; the parser keeps
+    #: single-body closures and disallowed nested pools in-process.
+    parser_workers: int = field(default_factory=_default_parser_workers)
     # Session-scoped adapter state, shared across every load/visit in one
     # binding lifetime. These are the analogues of the old loader shell's
     # ``_visited`` / ``_lib_by_name`` / status dedupe, and are excluded from
@@ -369,6 +386,7 @@ def load_parser_project_results(
             session=binding._session,
             cache_dir=binding.parser_cache_dir if binding._session is None else None,
             validate=validate,
+            workers=binding.parser_workers,
             load_graphics=binding.load_graphics,
             load_distribution=binding.load_distribution,
         )
@@ -519,6 +537,7 @@ def _load_project(
                 session=binding._session,
                 cache_dir=binding.parser_cache_dir if binding._session is None else None,
                 validate=validate,
+                workers=binding.parser_workers,
                 load_graphics=binding.load_graphics,
                 load_distribution=binding.load_distribution,
             )
